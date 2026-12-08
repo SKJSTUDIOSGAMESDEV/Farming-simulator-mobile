@@ -1,0 +1,8 @@
+[gd_scene format=3 uid="uid://dpwq7m5pnfvfn"]
+
+[ext_resource type="ArrayMesh" uid="uid://luqevebp3m8" path="res://Grow/Tomato/tomato_Tomato_Stage_2_Mesh.res" id="1_hn47p"]
+
+[node name="2" type="Node3D" unique_id=260369171]
+
+[node name="Tomato_Stage_2" type="MeshInstance3D" parent="." unique_id=1586782244]
+mesh = ExtResource("1_hn47p")

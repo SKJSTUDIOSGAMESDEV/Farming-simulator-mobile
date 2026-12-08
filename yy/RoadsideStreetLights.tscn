@@ -1,0 +1,299 @@
+[gd_scene format=3]
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_0fvf3"]
+albedo_color = Color(0.16, 0.18, 0.2, 1)
+roughness = 0.55
+
+[sub_resource type="CylinderMesh" id="CylinderMesh_0m44e"]
+material = SubResource("StandardMaterial3D_0fvf3")
+top_radius = 0.05
+bottom_radius = 0.08
+height = 2.8
+radial_segments = 6
+
+[sub_resource type="Shader" id="Shader_or278"]
+code = "
+	shader_type spatial;
+	render_mode unshaded;
+
+	void fragment() {
+		float flicker = 0.92 + 0.08 * sin(TIME * 3.5 + WORLD_MATRIX[3].x);
+		ALBEDO = vec3(1.0, 0.88, 0.28) * flicker * 1.35;
+	}
+	"
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_rnm2c"]
+render_priority = 0
+shader = SubResource("Shader_or278")
+
+[sub_resource type="SphereMesh" id="SphereMesh_igoo2"]
+material = SubResource("ShaderMaterial_rnm2c")
+radius = 0.13
+height = 0.24
+radial_segments = 8
+rings = 4
+
+[sub_resource type="CylinderMesh" id="CylinderMesh_gnn0x"]
+material = SubResource("StandardMaterial3D_0fvf3")
+top_radius = 0.02
+bottom_radius = 0.22
+height = 0.14
+radial_segments = 6
+
+[sub_resource type="CylinderShape3D" id="CylinderShape3D_5pji4"]
+height = 3.0
+radius = 0.12
+
+[node name="RoadsideStreetLights" type="Node3D" unique_id=630151137]
+
+[node name="_Node3D_114" type="Node3D" parent="." unique_id=619792736]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.09412689, 0.01, -64)
+
+[node name="_MeshInstance3D_109" type="MeshInstance3D" parent="_Node3D_114" unique_id=233270063]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.4, 0)
+mesh = SubResource("CylinderMesh_0m44e")
+
+[node name="_MeshInstance3D_110" type="MeshInstance3D" parent="_Node3D_114" unique_id=105943386]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2.86, 0)
+mesh = SubResource("SphereMesh_igoo2")
+
+[node name="_MeshInstance3D_111" type="MeshInstance3D" parent="_Node3D_114" unique_id=1696328017]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 3, 0)
+mesh = SubResource("CylinderMesh_gnn0x")
+
+[node name="_StaticBody3D_113" type="StaticBody3D" parent="_Node3D_114" unique_id=1943983613]
+
+[node name="_CollisionShape3D_112" type="CollisionShape3D" parent="_Node3D_114/_StaticBody3D_113" unique_id=1040254532]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.5, 0)
+shape = SubResource("CylinderShape3D_5pji4")
+
+[node name="_Node3D_120" type="Node3D" parent="." unique_id=1470560480]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.28808895, 0.01, -28)
+
+[node name="_MeshInstance3D_115" type="MeshInstance3D" parent="_Node3D_120" unique_id=1463180909]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.4, 0)
+mesh = SubResource("CylinderMesh_0m44e")
+
+[node name="_MeshInstance3D_116" type="MeshInstance3D" parent="_Node3D_120" unique_id=138814028]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2.86, 0)
+mesh = SubResource("SphereMesh_igoo2")
+
+[node name="_MeshInstance3D_117" type="MeshInstance3D" parent="_Node3D_120" unique_id=417914052]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 3, 0)
+mesh = SubResource("CylinderMesh_gnn0x")
+
+[node name="_StaticBody3D_119" type="StaticBody3D" parent="_Node3D_120" unique_id=894180663]
+
+[node name="_CollisionShape3D_118" type="CollisionShape3D" parent="_Node3D_120/_StaticBody3D_119" unique_id=499668739]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.5, 0)
+shape = SubResource("CylinderShape3D_5pji4")
+
+[node name="_Node3D_126" type="Node3D" parent="." unique_id=502465967]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1.7598292, 0.06, -10)
+
+[node name="_MeshInstance3D_121" type="MeshInstance3D" parent="_Node3D_126" unique_id=1232131643]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.4, 0)
+mesh = SubResource("CylinderMesh_0m44e")
+
+[node name="_MeshInstance3D_122" type="MeshInstance3D" parent="_Node3D_126" unique_id=1003515995]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2.86, 0)
+mesh = SubResource("SphereMesh_igoo2")
+
+[node name="_MeshInstance3D_123" type="MeshInstance3D" parent="_Node3D_126" unique_id=165589077]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 3, 0)
+mesh = SubResource("CylinderMesh_gnn0x")
+
+[node name="_StaticBody3D_125" type="StaticBody3D" parent="_Node3D_126" unique_id=1117188689]
+
+[node name="_CollisionShape3D_124" type="CollisionShape3D" parent="_Node3D_126/_StaticBody3D_125" unique_id=1047228983]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.5, 0)
+shape = SubResource("CylinderShape3D_5pji4")
+
+[node name="_Node3D_132" type="Node3D" parent="." unique_id=750423794]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 4.360694, 0.01, 8)
+
+[node name="_MeshInstance3D_127" type="MeshInstance3D" parent="_Node3D_132" unique_id=183974930]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.4, 0)
+mesh = SubResource("CylinderMesh_0m44e")
+
+[node name="_MeshInstance3D_128" type="MeshInstance3D" parent="_Node3D_132" unique_id=1359514911]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2.86, 0)
+mesh = SubResource("SphereMesh_igoo2")
+
+[node name="_MeshInstance3D_129" type="MeshInstance3D" parent="_Node3D_132" unique_id=186193080]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 3, 0)
+mesh = SubResource("CylinderMesh_gnn0x")
+
+[node name="_StaticBody3D_131" type="StaticBody3D" parent="_Node3D_132" unique_id=1717811394]
+
+[node name="_CollisionShape3D_130" type="CollisionShape3D" parent="_Node3D_132/_StaticBody3D_131" unique_id=1169864359]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.5, 0)
+shape = SubResource("CylinderShape3D_5pji4")
+
+[node name="_Node3D_138" type="Node3D" parent="." unique_id=1611910256]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 6.515916, 0.01, 26)
+
+[node name="_MeshInstance3D_133" type="MeshInstance3D" parent="_Node3D_138" unique_id=466142434]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.4, 0)
+mesh = SubResource("CylinderMesh_0m44e")
+
+[node name="_MeshInstance3D_134" type="MeshInstance3D" parent="_Node3D_138" unique_id=1458025801]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2.86, 0)
+mesh = SubResource("SphereMesh_igoo2")
+
+[node name="_MeshInstance3D_135" type="MeshInstance3D" parent="_Node3D_138" unique_id=1877319080]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 3, 0)
+mesh = SubResource("CylinderMesh_gnn0x")
+
+[node name="_StaticBody3D_137" type="StaticBody3D" parent="_Node3D_138" unique_id=1173452885]
+
+[node name="_CollisionShape3D_136" type="CollisionShape3D" parent="_Node3D_138/_StaticBody3D_137" unique_id=1697004434]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.5, 0)
+shape = SubResource("CylinderShape3D_5pji4")
+
+[node name="_Node3D_144" type="Node3D" parent="." unique_id=1036106433]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 7.3980083, 0.01, 44)
+
+[node name="_MeshInstance3D_139" type="MeshInstance3D" parent="_Node3D_144" unique_id=1008252837]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.4, 0)
+mesh = SubResource("CylinderMesh_0m44e")
+
+[node name="_MeshInstance3D_140" type="MeshInstance3D" parent="_Node3D_144" unique_id=1317703100]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2.86, 0)
+mesh = SubResource("SphereMesh_igoo2")
+
+[node name="_MeshInstance3D_141" type="MeshInstance3D" parent="_Node3D_144" unique_id=1241945786]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 3, 0)
+mesh = SubResource("CylinderMesh_gnn0x")
+
+[node name="_StaticBody3D_143" type="StaticBody3D" parent="_Node3D_144" unique_id=870321278]
+
+[node name="_CollisionShape3D_142" type="CollisionShape3D" parent="_Node3D_144/_StaticBody3D_143" unique_id=1853780600]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.5, 0)
+shape = SubResource("CylinderShape3D_5pji4")
+
+[node name="_Node3D_150" type="Node3D" parent="." unique_id=1710197079]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 6.668297, 0.01, 62)
+
+[node name="_MeshInstance3D_145" type="MeshInstance3D" parent="_Node3D_150" unique_id=1134738798]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.4, 0)
+mesh = SubResource("CylinderMesh_0m44e")
+
+[node name="_MeshInstance3D_146" type="MeshInstance3D" parent="_Node3D_150" unique_id=1555282834]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2.86, 0)
+mesh = SubResource("SphereMesh_igoo2")
+
+[node name="_MeshInstance3D_147" type="MeshInstance3D" parent="_Node3D_150" unique_id=9762401]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 3, 0)
+mesh = SubResource("CylinderMesh_gnn0x")
+
+[node name="_StaticBody3D_149" type="StaticBody3D" parent="_Node3D_150" unique_id=1965605519]
+
+[node name="_CollisionShape3D_148" type="CollisionShape3D" parent="_Node3D_150/_StaticBody3D_149" unique_id=799991142]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.5, 0)
+shape = SubResource("CylinderShape3D_5pji4")
+
+[node name="_Node3D_156" type="Node3D" parent="." unique_id=1894620708]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -54, 0.01, -17.347551)
+
+[node name="_MeshInstance3D_151" type="MeshInstance3D" parent="_Node3D_156" unique_id=580026350]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.4, 0)
+mesh = SubResource("CylinderMesh_0m44e")
+
+[node name="_MeshInstance3D_152" type="MeshInstance3D" parent="_Node3D_156" unique_id=2087750523]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2.86, 0)
+mesh = SubResource("SphereMesh_igoo2")
+
+[node name="_MeshInstance3D_153" type="MeshInstance3D" parent="_Node3D_156" unique_id=1019521711]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 3, 0)
+mesh = SubResource("CylinderMesh_gnn0x")
+
+[node name="_StaticBody3D_155" type="StaticBody3D" parent="_Node3D_156" unique_id=1420072212]
+
+[node name="_CollisionShape3D_154" type="CollisionShape3D" parent="_Node3D_156/_StaticBody3D_155" unique_id=2036756967]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.5, 0)
+shape = SubResource("CylinderShape3D_5pji4")
+
+[node name="_Node3D_162" type="Node3D" parent="." unique_id=21358000]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -32, 0.01, -15.47944)
+
+[node name="_MeshInstance3D_157" type="MeshInstance3D" parent="_Node3D_162" unique_id=2039943969]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.4, 0)
+mesh = SubResource("CylinderMesh_0m44e")
+
+[node name="_MeshInstance3D_158" type="MeshInstance3D" parent="_Node3D_162" unique_id=384958504]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2.86, 0)
+mesh = SubResource("SphereMesh_igoo2")
+
+[node name="_MeshInstance3D_159" type="MeshInstance3D" parent="_Node3D_162" unique_id=1837626512]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 3, 0)
+mesh = SubResource("CylinderMesh_gnn0x")
+
+[node name="_StaticBody3D_161" type="StaticBody3D" parent="_Node3D_162" unique_id=729062553]
+
+[node name="_CollisionShape3D_160" type="CollisionShape3D" parent="_Node3D_162/_StaticBody3D_161" unique_id=293790370]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.5, 0)
+shape = SubResource("CylinderShape3D_5pji4")
+
+[node name="_Node3D_168" type="Node3D" parent="." unique_id=129050347]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -10, 0.01, -14.33399)
+
+[node name="_MeshInstance3D_163" type="MeshInstance3D" parent="_Node3D_168" unique_id=978938023]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.4, 0)
+mesh = SubResource("CylinderMesh_0m44e")
+
+[node name="_MeshInstance3D_164" type="MeshInstance3D" parent="_Node3D_168" unique_id=52776333]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2.86, 0)
+mesh = SubResource("SphereMesh_igoo2")
+
+[node name="_MeshInstance3D_165" type="MeshInstance3D" parent="_Node3D_168" unique_id=1495118221]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 3, 0)
+mesh = SubResource("CylinderMesh_gnn0x")
+
+[node name="_StaticBody3D_167" type="StaticBody3D" parent="_Node3D_168" unique_id=780676590]
+
+[node name="_CollisionShape3D_166" type="CollisionShape3D" parent="_Node3D_168/_StaticBody3D_167" unique_id=472377662]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.5, 0)
+shape = SubResource("CylinderShape3D_5pji4")
+
+[node name="_Node3D_174" type="Node3D" parent="." unique_id=997540401]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 12, 0.01, -14.392309)
+
+[node name="_MeshInstance3D_169" type="MeshInstance3D" parent="_Node3D_174" unique_id=1651231540]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.4, 0)
+mesh = SubResource("CylinderMesh_0m44e")
+
+[node name="_MeshInstance3D_170" type="MeshInstance3D" parent="_Node3D_174" unique_id=545204896]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2.86, 0)
+mesh = SubResource("SphereMesh_igoo2")
+
+[node name="_MeshInstance3D_171" type="MeshInstance3D" parent="_Node3D_174" unique_id=1178092262]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 3, 0)
+mesh = SubResource("CylinderMesh_gnn0x")
+
+[node name="_StaticBody3D_173" type="StaticBody3D" parent="_Node3D_174" unique_id=1105791329]
+
+[node name="_CollisionShape3D_172" type="CollisionShape3D" parent="_Node3D_174/_StaticBody3D_173" unique_id=2099234027]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.5, 0)
+shape = SubResource("CylinderShape3D_5pji4")
+
+[node name="_Node3D_180" type="Node3D" parent="." unique_id=1919208198]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 34, 0.01, -15.629902)
+
+[node name="_MeshInstance3D_175" type="MeshInstance3D" parent="_Node3D_180" unique_id=477152300]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.4, 0)
+mesh = SubResource("CylinderMesh_0m44e")
+
+[node name="_MeshInstance3D_176" type="MeshInstance3D" parent="_Node3D_180" unique_id=1049700322]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2.86, 0)
+mesh = SubResource("SphereMesh_igoo2")
+
+[node name="_MeshInstance3D_177" type="MeshInstance3D" parent="_Node3D_180" unique_id=1605801468]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 3, 0)
+mesh = SubResource("CylinderMesh_gnn0x")
+
+[node name="_StaticBody3D_179" type="StaticBody3D" parent="_Node3D_180" unique_id=1416204072]
+
+[node name="_CollisionShape3D_178" type="CollisionShape3D" parent="_Node3D_180/_StaticBody3D_179" unique_id=767364553]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.5, 0)
+shape = SubResource("CylinderShape3D_5pji4")
