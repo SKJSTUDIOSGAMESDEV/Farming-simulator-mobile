@@ -1,10 +1,8 @@
 extends Control
 
-# Apne main 3D farm gameplay scene ka path yahan daalein (.res ya .tscn)
 const GAME_SCENE_PATH: String = "res://world/world.res"
 const FALLBACK_SCENE_PATH: String = "res://world/world.tscn"
 
-# Exact FS20 UI Colors
 const COL_FS_ORANGE := Color("#f39c12")
 const COL_FS_ORANGE_BRIGHT := Color("#ffa000")
 const COL_LEFT_GLASS := Color(0.12, 0.15, 0.18, 0.62)
@@ -24,6 +22,9 @@ var _right_info_panel: PanelContainer
 var _right_margin: MarginContainer
 var _info_title: Label
 var _info_body: Label
+
+var _delete_pill: Button
+var _continue_pill: Button
 
 var _slot_buttons: Array[Button] = []
 var _slot_data: Array[Dictionary] = [
@@ -45,11 +46,13 @@ var _progress: Array = []
 var _tips: Array[String] = [
 	"TIP: Khet ki jutaai (Cultivating) ke baad seed drill se bijai karein.",
 	"TIP: Fasal pakne par Harvester se kataai karke Grain Silo mein store karein.",
-	"TIP: Seed Shop se tamatar aur nayi faslon ke beej kharidein."
+	"TIP: Seed Shop se tamatar aur nayi faslon ke beej kharidein.",
+	"TIP: Left side bars mein HP, Stamina, Hunger aur Water ka dhyan rakhein!"
 ]
 
 func _ready() -> void:
 	Engine.max_fps = 60
+	_ensure_save_manager_autoload()
 	_configure_expand_mode()
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	
@@ -60,10 +63,33 @@ func _ready() -> void:
 	get_viewport().size_changed.connect(_on_viewport_resized)
 	_on_viewport_resized()
 	
+	_refresh_all_save_slots()
 	_switch_menu("CAREER")
 	_select_slot(0)
 
-# --- 0. AUTO EXPAND MODE FOR ALL MOBILE SCREENS ---
+# Auto-inject SaveManager at /root/SaveManager if user forgot Project Settings -> Autoload!
+func _ensure_save_manager_autoload() -> void:
+	if get_tree().root.get_node_or_null("SaveManager") == null:
+		var sm_script := load("res://world/player/save_maneger.gd")
+		if sm_script:
+			var sm_node: Node = sm_script.new()
+			sm_node.name = "SaveManager"
+			get_tree().root.add_child.call_deferred(sm_node)
+
+func _read_slot_summary_direct(code: String) -> PlayerSaveData:
+	var path := "user://player_save_%s.tres" % code
+	if FileAccess.file_exists(path) or ResourceLoader.exists(path):
+		return ResourceLoader.load(path, "", ResourceLoader.CACHE_MODE_IGNORE) as PlayerSaveData
+	return null
+
+func _delete_slot_direct(code: String) -> void:
+	var path := "user://player_save_%s.tres" % code
+	if FileAccess.file_exists(path):
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+	var sm := get_tree().root.get_node_or_null("SaveManager")
+	if sm and sm.has_method("delete_slot"):
+		sm.delete_slot(code)
+
 func _configure_expand_mode() -> void:
 	var root_win := get_tree().root
 	root_win.content_scale_size = Vector2i(1280, 720)
@@ -81,7 +107,6 @@ func _on_viewport_resized() -> void:
 	_right_margin.add_theme_constant_override("margin_top", pad_y)
 	_right_margin.add_theme_constant_override("margin_bottom", int(pad_y * 0.75))
 
-# --- 1. BACKGROUND FARM LANDSCAPE (ZERO TEXTURE) ---
 func _build_scenic_backdrop() -> void:
 	var sky := ColorRect.new()
 	sky.color = Color("#4a89dc")
@@ -121,14 +146,12 @@ func _build_scenic_backdrop() -> void:
 	road.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(road)
 
-# --- 2. EXACT FS20 LEFT + RIGHT SPLIT UI ---
 func _build_split_layout() -> void:
 	var hbox := HBoxContainer.new()
 	hbox.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	hbox.add_theme_constant_override("separation", 0)
 	add_child(hbox)
 	
-	# ================= LEFT PANEL (35% Width) =================
 	var left_panel := PanelContainer.new()
 	left_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	left_panel.size_flags_stretch_ratio = 0.35
@@ -139,7 +162,6 @@ func _build_split_layout() -> void:
 	left_vbox.add_theme_constant_override("separation", 10)
 	left_panel.add_child(left_vbox)
 	
-	# Logo Margin
 	var logo_margin := MarginContainer.new()
 	logo_margin.add_theme_constant_override("margin_left", 28)
 	logo_margin.add_theme_constant_override("margin_right", 20)
@@ -171,7 +193,6 @@ func _build_split_layout() -> void:
 	title_sim.add_theme_constant_override("outline_size", 7)
 	title_bottom_row.add_child(title_sim)
 	
-	# Orange Badge Box
 	var badge_box := PanelContainer.new()
 	badge_box.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	badge_box.add_theme_stylebox_override("panel", _make_box(COL_FS_ORANGE, Color.WHITE, 2, 6))
@@ -183,7 +204,6 @@ func _build_split_layout() -> void:
 	badge_lbl.add_theme_color_override("font_color", Color.WHITE)
 	badge_box.add_child(badge_lbl)
 	
-	# Left Navigation Items
 	_career_btn = _create_left_nav_btn("CAREER")
 	_career_btn.pressed.connect(func(): _switch_menu("CAREER"))
 	left_vbox.add_child(_career_btn)
@@ -196,7 +216,6 @@ func _build_split_layout() -> void:
 	_credits_btn.pressed.connect(func(): _switch_menu("CREDITS"))
 	left_vbox.add_child(_credits_btn)
 	
-	# ================= RIGHT PANEL (65% Width) =================
 	var right_area := PanelContainer.new()
 	right_area.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	right_area.size_flags_stretch_ratio = 0.65
@@ -210,8 +229,8 @@ func _build_split_layout() -> void:
 	_right_margin.add_theme_constant_override("margin_bottom", 36)
 	right_area.add_child(_right_margin)
 	
-	# --- A. CAREER SAVE SLOTS CONTAINER ---
 	_right_career_panel = VBoxContainer.new()
+	_right_career_panel.visible = true
 	_right_career_panel.alignment = BoxContainer.ALIGNMENT_END
 	_right_career_panel.add_theme_constant_override("separation", 14)
 	_right_margin.add_child(_right_career_panel)
@@ -227,7 +246,6 @@ func _build_split_layout() -> void:
 		slots_vbox.add_child(slot_btn)
 		_slot_buttons.append(slot_btn)
 	
-	# Bottom Pill Action Buttons (< BACK | DELETE | CONTINUE)
 	var bottom_pills := HBoxContainer.new()
 	bottom_pills.alignment = BoxContainer.ALIGNMENT_CENTER
 	bottom_pills.add_theme_constant_override("separation", 14)
@@ -237,15 +255,14 @@ func _build_split_layout() -> void:
 	back_pill.pressed.connect(_hide_right_panels)
 	bottom_pills.add_child(back_pill)
 	
-	var delete_pill := _create_pill_button("DELETE", Color(0.15, 0.18, 0.22, 0.75))
-	delete_pill.pressed.connect(_delete_selected_slot)
-	bottom_pills.add_child(delete_pill)
+	_delete_pill = _create_pill_button("DELETE", Color(0.58, 0.16, 0.16, 0.88))
+	_delete_pill.pressed.connect(_delete_selected_slot)
+	bottom_pills.add_child(_delete_pill)
 	
-	var continue_pill := _create_pill_button("CONTINUE >", Color(0.22, 0.58, 0.24, 0.92))
-	continue_pill.pressed.connect(_start_loading_selected_slot)
-	bottom_pills.add_child(continue_pill)
+	_continue_pill = _create_pill_button("CONTINUE >", Color(0.22, 0.58, 0.24, 0.92))
+	_continue_pill.pressed.connect(_start_loading_selected_slot)
+	bottom_pills.add_child(_continue_pill)
 	
-	# --- B. ACHIEVEMENTS / CREDITS INFO PANEL ---
 	_right_info_panel = PanelContainer.new()
 	_right_info_panel.visible = false
 	_right_info_panel.size_flags_vertical = Control.SIZE_SHRINK_CENTER
@@ -274,7 +291,6 @@ func _build_split_layout() -> void:
 	_info_body.add_theme_color_override("font_color", Color.WHITE)
 	info_vbox.add_child(_info_body)
 
-# --- 3. THREADED LOADING SCREEN OVERLAY ---
 func _build_loading_overlay() -> void:
 	_loading_overlay = PanelContainer.new()
 	_loading_overlay.visible = false
@@ -337,7 +353,6 @@ func _build_loading_overlay() -> void:
 	_loading_bar.add_theme_stylebox_override("fill", _make_box(COL_FS_ORANGE, Color.TRANSPARENT, 0, 7))
 	vbox.add_child(_loading_bar)
 
-# --- COMPONENT BUILDERS ---
 func _create_left_nav_btn(txt: String) -> Button:
 	var btn := Button.new()
 	btn.text = "     " + txt
@@ -434,7 +449,23 @@ func _make_box(bg: Color, border: Color, border_w: int, radius: int, right_only_
 	sb.set_corner_radius_all(radius)
 	return sb
 
-# --- INTERACTION & STATE UPDATES ---
+func _refresh_all_save_slots() -> void:
+	for i in range(_slot_data.size()):
+		var code: String = _slot_data[i]["code"]
+		var summary: PlayerSaveData = _read_slot_summary_direct(code)
+		if summary != null and summary.slot_exists:
+			_slot_data[i]["has_save"] = true
+			_slot_data[i]["title"] = "SLOT %s  |  %s  |  ₹ %d" % [code, summary.formatted_clock, summary.money]
+			_slot_data[i]["sub"] = "HP %d%% • Apps: %d • Saved: %s" % [int(summary.hp), summary.installed_app_ids.size(), summary.saved_timestamp]
+		else:
+			_slot_data[i]["has_save"] = false
+			_slot_data[i]["title"] = "SLOT %s  —  NEW GAME" % code
+			_slot_data[i]["sub"] = "Empty Slot - Tap CONTINUE to Start & Auto-Save"
+
+		var btn := _slot_buttons[i]
+		btn.find_child("MainLbl", true, false).text = _slot_data[i]["title"]
+		btn.find_child("SubLbl", true, false).text = _slot_data[i]["sub"]
+
 func _switch_menu(menu_name: String) -> void:
 	_selected_menu = menu_name
 	
@@ -475,22 +506,27 @@ func _select_slot(idx: int) -> void:
 		_slot_buttons[i].add_theme_stylebox_override("normal", sb)
 		_slot_buttons[i].add_theme_stylebox_override("hover", sb)
 
-func _delete_selected_slot() -> void:
-	_slot_data[_selected_slot]["title"] = "NEW GAME"
-	_slot_data[_selected_slot]["sub"] = "Empty Slot - Start New Farm"
-	_slot_data[_selected_slot]["has_save"] = false
-	
-	var btn := _slot_buttons[_selected_slot]
-	btn.find_child("MainLbl", true, false).text = "NEW GAME"
-	btn.find_child("SubLbl", true, false).text = "Empty Slot - Start New Farm"
+	var has_save: bool = bool(_slot_data[_selected_slot]["has_save"])
+	if _delete_pill:
+		_delete_pill.disabled = not has_save
+	if _continue_pill:
+		_continue_pill.text = "LOAD GAME >" if has_save else "START NEW >"
 
-# --- THREADED SCENE LOADING ---
+func _delete_selected_slot() -> void:
+	var code: String = _slot_data[_selected_slot]["code"]
+	_delete_slot_direct(code)
+	_refresh_all_save_slots()
+	_select_slot(_selected_slot)
+
 func _start_loading_selected_slot() -> void:
 	if _is_loading:
 		return
 	
-	# Save selected slot code globally so world scene knows which save slot is active
-	get_tree().root.set_meta("active_save_slot", _slot_data[_selected_slot]["code"])
+	var slot_code: String = _slot_data[_selected_slot]["code"]
+	get_tree().root.set_meta("active_save_slot", slot_code)
+	var sm := get_tree().root.get_node_or_null("SaveManager")
+	if sm:
+		sm.active_slot = slot_code
 	
 	_active_load_path = GAME_SCENE_PATH if ResourceLoader.exists(GAME_SCENE_PATH) else FALLBACK_SCENE_PATH
 	if not ResourceLoader.exists(_active_load_path):

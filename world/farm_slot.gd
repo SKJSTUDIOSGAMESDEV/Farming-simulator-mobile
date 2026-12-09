@@ -20,19 +20,20 @@ const COL_SOIL_WATERED  := Color(0.14, 0.08, 0.03)
 const COL_STEM_GRN      := Color(0.14, 0.46, 0.10)
 const COL_LEAF_GRN      := Color(0.20, 0.64, 0.13)
 
-# Slot dict: { "tilled": bool, "crop": CropData, "stage": int, "timer": float, "watered_today": bool, "holder": Node3D, "mound": MeshInstance3D, "mound_mat": StandardMaterial3D }
 var slots: Array[Dictionary] = []
 var player_inside: Node = null
 var targeted_slot_idx: int = -1
 var selection_ring: MeshInstance3D
 var prompt_label: Label3D
 var fallback_stage_meshes: Array[Mesh] = []
+var _day_night_node: Node = null
 
 func _ready() -> void:
-	var total_w := cols * plot_spacing.x + 0.8
-	var total_d := rows * plot_spacing.y + 0.8
+	var total_w: float = cols * plot_spacing.x + 0.8
+	var total_d: float = rows * plot_spacing.y + 0.8
+	add_to_group("farm_plot_areas")
 
-	var col_shape := get_node_or_null("CollisionShape3D")
+	var col_shape := get_node_or_null("CollisionShape3D") as CollisionShape3D
 	if col_shape == null:
 		col_shape = CollisionShape3D.new()
 		col_shape.name = "CollisionShape3D"
@@ -61,20 +62,104 @@ func _connect_systems() -> void:
 		if not p.interact_pressed.is_connected(_on_player_interact):
 			p.interact_pressed.connect(_on_player_interact)
 
-	var dn := get_tree().get_first_node_in_group("day_night_system")
-	if dn and dn.has_signal("new_day_started"):
-		if not dn.new_day_started.is_connected(_on_new_day_started):
-			dn.new_day_started.connect(_on_new_day_started)
+	if available_crops.is_empty() and p and "registered_crops" in p:
+		available_crops = p.registered_crops
+
+	_day_night_node = get_tree().get_first_node_in_group("day_night_system")
+	if _day_night_node:
+		if _day_night_node.has_signal("new_day_started"):
+			if not _day_night_node.new_day_started.is_connected(_on_new_day_started):
+				_day_night_node.new_day_started.connect(_on_new_day_started)
+		if _day_night_node.has_signal("weather_changed"):
+			if not _day_night_node.weather_changed.is_connected(_on_weather_changed):
+				_day_night_node.weather_changed.connect(_on_weather_changed)
+
+		_check_rain_watering(false)
 
 func _on_new_day_started(_day_num: int) -> void:
 	for s in slots:
-		if s["stage"] >= 1 and s["stage"] < 4:
+		if int(s["stage"]) >= 1 and int(s["stage"]) < 4:
 			s["watered_today"] = false
-			s["mound_mat"].albedo_color = COL_SOIL_TILLED
+			var mat: StandardMaterial3D = s["mound_mat"]
+			mat.albedo_color = COL_SOIL_TILLED
+	_check_rain_watering(false)
 
-# ==========================================================
-# 1. 3D FARM WOODEN FRAME, SOIL MOUNDS & SELECTION RING
-# ==========================================================
+func _on_weather_changed(weather_name: String) -> void:
+	if weather_name == "RAIN" or weather_name == "STORM":
+		water_all_tilled_plots(true)
+
+func _is_raining_or_storming() -> bool:
+	if _day_night_node == null:
+		_day_night_node = get_tree().get_first_node_in_group("day_night_system")
+	if _day_night_node == null:
+		return false
+	var w: int = int(_day_night_node.get("current_weather"))
+	return w == 2 or w == 3
+
+func _check_rain_watering(notify_player: bool = false) -> void:
+	if _is_raining_or_storming():
+		water_all_tilled_plots(notify_player)
+
+func water_all_tilled_plots(notify_player: bool = false) -> void:
+	var watered_count: int = 0
+	for s in slots:
+		if bool(s["tilled"]) and not bool(s["watered_today"]):
+			s["watered_today"] = true
+			var mat: StandardMaterial3D = s["mound_mat"]
+			mat.albedo_color = COL_SOIL_WATERED
+			watered_count += 1
+
+	if watered_count > 0:
+		if notify_player and player_inside and player_inside.has_method("show_notification"):
+			player_inside.show_notification("Barish se %d khet ke plots ko automatic paani mil gaya!" % watered_count)
+		_trigger_auto_save()
+
+func export_plots_save_data() -> Array:
+	var out: Array = []
+	for s in slots:
+		var c_data: CropData = s["crop"]
+		out.append({
+			"tilled": bool(s["tilled"]),
+			"crop_seed_id": c_data.seed_item_id if c_data != null else "",
+			"stage": int(s["stage"]),
+			"timer": float(s["timer"]),
+			"watered_today": bool(s["watered_today"])
+		})
+	return out
+
+func import_plots_save_data(saved_list: Array) -> void:
+	for i in range(mini(slots.size(), saved_list.size())):
+		var item: Dictionary = saved_list[i]
+		var s: Dictionary = slots[i]
+		s["tilled"] = bool(item.get("tilled", false))
+		s["timer"] = float(item.get("timer", 0.0))
+		s["watered_today"] = bool(item.get("watered_today", false))
+
+		var sid: String = str(item.get("crop_seed_id", ""))
+		s["crop"] = null
+		if sid != "":
+			for c in available_crops:
+				if c != null and c.seed_item_id == sid:
+					s["crop"] = c
+					break
+
+		var mound_node: MeshInstance3D = s["mound"]
+		var mound_mat: StandardMaterial3D = s["mound_mat"]
+		if not bool(s["tilled"]):
+			mound_node.scale.y = 1.0
+			mound_mat.albedo_color = COL_SOIL_UNTILLED
+		elif bool(s["watered_today"]):
+			mound_node.scale.y = 2.4
+			mound_mat.albedo_color = COL_SOIL_WATERED
+		else:
+			mound_node.scale.y = 2.4
+			mound_mat.albedo_color = COL_SOIL_TILLED
+
+		var stg: int = int(item.get("stage", 0))
+		_set_slot_stage(i, stg)
+
+	_check_rain_watering(false)
+
 func _build_farm_bed_visuals(total_w: float, total_d: float) -> void:
 	var wood_mat := StandardMaterial3D.new()
 	wood_mat.albedo_color = COL_WOOD_BORDER
@@ -92,7 +177,7 @@ func _build_farm_bed_visuals(total_w: float, total_d: float) -> void:
 	bed.position = Vector3(0.0, 0.07, 0.0)
 	add_child(bed)
 
-	var beams := [
+	var beams: Array[Dictionary] = [
 		{"pos": Vector3(0.0, 0.14, -total_d * 0.5 + 0.08), "size": Vector3(total_w, 0.28, 0.16)},
 		{"pos": Vector3(0.0, 0.14,  total_d * 0.5 - 0.08), "size": Vector3(total_w, 0.28, 0.16)},
 		{"pos": Vector3(-total_w * 0.5 + 0.08, 0.14, 0.0), "size": Vector3(0.16, 0.28, total_d)},
@@ -105,8 +190,8 @@ func _build_farm_bed_visuals(total_w: float, total_d: float) -> void:
 		m.mesh = bm; m.position = b["pos"]
 		add_child(m)
 
-	var start_x := -((cols - 1) * plot_spacing.x) * 0.5
-	var start_z := -((rows - 1) * plot_spacing.y) * 0.5
+	var start_x: float = -((cols - 1) * plot_spacing.x) * 0.5
+	var start_z: float = -((rows - 1) * plot_spacing.y) * 0.5
 
 	for r in range(rows):
 		for c in range(cols):
@@ -130,6 +215,8 @@ func _build_farm_bed_visuals(total_w: float, total_d: float) -> void:
 			add_child(plant_holder)
 
 			slots.append({
+				"row": r,
+				"col": c,
 				"tilled": false,
 				"crop": null,
 				"stage": 0,
@@ -161,18 +248,15 @@ func _build_floating_prompt() -> void:
 	prompt_label.visible = false
 	add_child(prompt_label)
 
-# ==========================================================
-# 2. PER-CROP GROWTH TIMER & MULTI-CROP PLANTING
-# ==========================================================
 func _process(delta: float) -> void:
 	for i in range(slots.size()):
 		var s: Dictionary = slots[i]
 		var c_data: CropData = s["crop"]
-		if c_data != null and s["stage"] >= 1 and s["stage"] < 4 and s["watered_today"]:
-			s["timer"] += delta
-			if s["timer"] >= c_data.seconds_per_stage:
+		if c_data != null and int(s["stage"]) >= 1 and int(s["stage"]) < 4 and bool(s["watered_today"]):
+			s["timer"] = float(s["timer"]) + delta
+			if float(s["timer"]) >= c_data.seconds_per_stage:
 				s["timer"] = 0.0
-				_set_slot_stage(i, s["stage"] + 1)
+				_set_slot_stage(i, int(s["stage"]) + 1)
 
 	if player_inside:
 		targeted_slot_idx = _get_aimed_slot_index(player_inside)
@@ -190,43 +274,44 @@ func _process(delta: float) -> void:
 			if selection_ring: selection_ring.visible = false
 			if prompt_label: prompt_label.visible = false
 
-func _find_matching_seed_in_bag(player: Node) -> CropData:
-	# Check if player selected a specific seed in Bag, OR find first available seed from available_crops
-	var selected_id: String = player.get_selected_seed_id() if player.has_method("get_selected_seed_id") else ""
-	if selected_id != "":
-		for c in available_crops:
-			if c != null and c.seed_item_id == selected_id and player.has_item(c.seed_item_id, 1):
-				return c
+func _get_equipped_crop_from_player(player: Node) -> CropData:
+	if player == null or not player.has_method("get_selected_seed_id"):
+		return null
+	var equipped_id: String = str(player.get_selected_seed_id())
+	if equipped_id == "":
+		return null
+	if not player.has_item(equipped_id, 1):
+		return null
 
 	for c in available_crops:
-		if c != null and player.has_method("has_item") and player.has_item(c.seed_item_id, 1):
+		if c != null and c.seed_item_id == equipped_id:
 			return c
 	return null
 
 func _update_prompt_text(idx: int) -> void:
 	var s: Dictionary = slots[idx]
 	var c_data: CropData = s["crop"]
-	var st_num: int = s["stage"]
-	var slot_num := idx + 1
+	var st_num: int = int(s["stage"])
+	var slot_num: int = idx + 1
 
-	if not s["tilled"]:
+	if not bool(s["tilled"]):
 		prompt_label.modulate = Color(1.0, 0.72, 0.25)
 		prompt_label.text = "Plot #%d: [KODALI + HAND] Till Soil" % slot_num
 	elif st_num == 0:
-		var ready_crop := _find_matching_seed_in_bag(player_inside)
-		if ready_crop != null:
-			var cnt := int(player_inside.get_item_count(ready_crop.seed_item_id))
+		var equipped_crop := _get_equipped_crop_from_player(player_inside)
+		if equipped_crop != null:
+			var cnt: int = int(player_inside.get_item_count(equipped_crop.seed_item_id))
 			prompt_label.modulate = Color(0.45, 1.0, 0.45)
-			prompt_label.text = "Plot #%d: [SEED + HAND] Plant %s (Bag: %d)" % [slot_num, ready_crop.crop_name, cnt]
+			prompt_label.text = "Plot #%d: [SEED + HAND] Plant %s (Equipped: %d)" % [slot_num, equipped_crop.crop_name, cnt]
 		else:
 			prompt_label.modulate = Color(1.0, 0.35, 0.35)
-			prompt_label.text = "Plot #%d: Bag mein koi Seed nahi hai!" % slot_num
+			prompt_label.text = "Plot #%d: Pehle Bag se Seed EQUIP karein!" % slot_num
 	elif st_num < 4 and c_data != null:
-		if not s["watered_today"]:
+		if not bool(s["watered_today"]):
 			prompt_label.modulate = Color(0.35, 0.85, 1.0)
 			prompt_label.text = "Plot #%d (%s): [BUCKET + HAND] Water Plant (%d/4)" % [slot_num, c_data.crop_name, st_num]
 		else:
-			var rem := int(ceil(c_data.seconds_per_stage - s["timer"]))
+			var rem: int = int(ceil(c_data.seconds_per_stage - float(s["timer"])))
 			prompt_label.modulate = Color(0.65, 1.0, 0.65)
 			prompt_label.text = "Plot #%d (%s): Stage %d/4 (%ds)" % [slot_num, c_data.crop_name, st_num, rem]
 	elif c_data != null:
@@ -244,99 +329,164 @@ func _on_body_exited(body: Node3D) -> void:
 		if selection_ring: selection_ring.visible = false
 		if prompt_label: prompt_label.visible = false
 
+func _get_indices_in_aoe(center_idx: int, radius: int) -> Array[int]:
+	var result: Array[int] = [center_idx]
+	if radius <= 0 or center_idx < 0 or center_idx >= slots.size():
+		return result
+	var cr: int = int(slots[center_idx]["row"])
+	var cc: int = int(slots[center_idx]["col"])
+	for i in range(slots.size()):
+		if i == center_idx:
+			continue
+		var r: int = int(slots[i]["row"])
+		var c: int = int(slots[i]["col"])
+		if abs(r - cr) <= radius and abs(c - cc) <= radius:
+			result.append(i)
+	return result
+
 func _on_player_interact() -> void:
 	if player_inside == null or targeted_slot_idx == -1:
 		return
 
-	var idx := targeted_slot_idx
+	var idx: int = targeted_slot_idx
 	var s: Dictionary = slots[idx]
 	var c_data: CropData = s["crop"]
 	var tool_id: String = player_inside.get_active_tool_id() if player_inside.has_method("get_active_tool_id") else "kodali"
 
-	# 1. Harvest Stage 4
-	if s["stage"] == 4 and c_data != null:
+	# 1. Harvest Stage 4 -> Saves directly to Player Bag Inventory
+	if int(s["stage"]) == 4 and c_data != null:
 		if player_inside.has_method("add_item"):
-			player_inside.add_item(c_data.harvest_item_id, c_data.harvest_display_name, c_data.harvest_yield, c_data.harvest_badge_color)
+			player_inside.add_item(c_data.harvest_item_id, c_data.harvest_display_name, c_data.harvest_yield, c_data.harvest_badge_color, false)
 		if player_inside.has_method("show_notification"):
-			player_inside.show_notification("Plot #%d se +%d %s harvest kiya!" % [idx + 1, c_data.harvest_yield, c_data.harvest_display_name])
+			player_inside.show_notification("Plot #%d se +%d %s harvest hokar Bag mein save hua!" % [idx + 1, c_data.harvest_yield, c_data.harvest_display_name])
 		_set_slot_stage(idx, 0)
 		s["crop"] = null
 		s["tilled"] = false
 		s["watered_today"] = false
 		s["timer"] = 0.0
-		s["mound"].scale.y = 1.0
-		s["mound_mat"].albedo_color = COL_SOIL_UNTILLED
+		var mound_node: MeshInstance3D = s["mound"]
+		var mound_mat: StandardMaterial3D = s["mound_mat"]
+		mound_node.scale.y = 1.0
+		mound_mat.albedo_color = COL_SOIL_UNTILLED
 		crop_harvested.emit(idx, c_data.crop_name, c_data.harvest_yield)
+		_trigger_auto_save()
 		return
 
-	# 2. Till Soil with Kodali
-	if not s["tilled"]:
+	# 2. Till Soil with Kodali (Supports Kodali Upgrade AoE)
+	if not bool(s["tilled"]):
 		if tool_id != "kodali":
 			if player_inside.has_method("show_notification"):
 				player_inside.show_notification("Bina Kodali ke seed nahi lagega! Pehle KODALI se mitti rota karein.")
 			return
-		s["tilled"] = true
-		s["mound"].scale.y = 2.4
-		s["mound_mat"].albedo_color = COL_SOIL_TILLED
-		crop_tilled.emit(idx)
+		var aoe: int = int(player_inside.get_kodali_aoe_radius()) if player_inside.has_method("get_kodali_aoe_radius") else 0
+		var targets := _get_indices_in_aoe(idx, aoe)
+		var tilled_count: int = 0
+		for t_idx in targets:
+			var ts: Dictionary = slots[t_idx]
+			if not bool(ts["tilled"]):
+				ts["tilled"] = true
+				var m_node: MeshInstance3D = ts["mound"]
+				var m_mat: StandardMaterial3D = ts["mound_mat"]
+				m_node.scale.y = 2.4
+				if _is_raining_or_storming():
+					ts["watered_today"] = true
+					m_mat.albedo_color = COL_SOIL_WATERED
+				else:
+					m_mat.albedo_color = COL_SOIL_TILLED
+				crop_tilled.emit(t_idx)
+				tilled_count += 1
 		if player_inside.has_method("show_notification"):
-			player_inside.show_notification("Plot #%d Rota ho gaya! Ab Seed lagayein." % (idx + 1))
+			if tilled_count > 1:
+				player_inside.show_notification("%d Plots ek saath Rota ho gaye! Ab Seed lagayein." % tilled_count)
+			else:
+				player_inside.show_notification("Plot #%d Rota ho gaya! Ab Seed lagayein." % (idx + 1))
+		_trigger_auto_save()
 		return
 
-	# 3. Plant Selected Crop Seed (Tomato, Watermelon, etc.)
-	if s["stage"] == 0:
+	# 3. Plant Equipped Crop Seed ONLY
+	if int(s["stage"]) == 0:
 		if tool_id != "seed":
 			if player_inside.has_method("show_notification"):
-				player_inside.show_notification("Hotbar se SEED select karein!")
+				player_inside.show_notification("Seed lagane ke liye SEED select karein!")
 			return
-		var chosen_crop := _find_matching_seed_in_bag(player_inside)
-		if chosen_crop != null and player_inside.consume_item(chosen_crop.seed_item_id, 1):
+
+		var chosen_crop := _get_equipped_crop_from_player(player_inside)
+		if chosen_crop == null:
+			if player_inside.has_method("show_notification"):
+				player_inside.show_notification("Koi Seed EQUIP nahi hai! Pehle BAG khol kar Seed EQUIP karein.")
+			return
+
+		if player_inside.consume_item(chosen_crop.seed_item_id, 1):
 			s["crop"] = chosen_crop
 			_set_slot_stage(idx, 1)
 			s["timer"] = 0.0
-			s["watered_today"] = false
+			var m_mat2: StandardMaterial3D = s["mound_mat"]
+			if _is_raining_or_storming():
+				s["watered_today"] = true
+				m_mat2.albedo_color = COL_SOIL_WATERED
+			else:
+				s["watered_today"] = false
+				m_mat2.albedo_color = COL_SOIL_TILLED
 			crop_planted.emit(idx, chosen_crop.crop_name)
 			if player_inside.has_method("show_notification"):
-				player_inside.show_notification("Plot #%d mein %s lag gaya! Ab paani dalein." % [idx + 1, chosen_crop.crop_name])
-		else:
-			if player_inside.has_method("show_notification"):
-				player_inside.show_notification("Bag mein koi Seed nahi hai! Seed Shop se kharidein.")
+				if bool(s["watered_today"]):
+					player_inside.show_notification("Plot #%d mein %s lag gaya! Barish se paani mil gaya." % [idx + 1, chosen_crop.crop_name])
+				else:
+					player_inside.show_notification("Plot #%d mein %s lag gaya! Ab paani dalein." % [idx + 1, chosen_crop.crop_name])
+			_trigger_auto_save()
 		return
 
-	# 4. Water Plant with Bucket
-	if s["stage"] >= 1 and s["stage"] < 4:
+	# 4. Water Plant with Bucket (Supports Bucket Upgrade AoE)
+	if int(s["stage"]) >= 1 and int(s["stage"]) < 4:
 		if tool_id != "bucket":
 			if player_inside.has_method("show_notification"):
 				player_inside.show_notification("Paani dalne ke liye BUCKET select karein!")
 			return
-		if s["watered_today"]:
+		if bool(s["watered_today"]):
 			if player_inside.has_method("show_notification"):
 				player_inside.show_notification("Aaj ka paani pehle hi dal chuke hain!")
 			return
 		if player_inside.has_method("use_bucket_water") and player_inside.use_bucket_water():
-			s["watered_today"] = true
-			s["mound_mat"].albedo_color = COL_SOIL_WATERED
+			var w_aoe: int = int(player_inside.get_bucket_aoe_radius()) if player_inside.has_method("get_bucket_aoe_radius") else 0
+			var w_targets := _get_indices_in_aoe(idx, w_aoe)
+			var w_cnt: int = 0
+			for wt_idx in w_targets:
+				var ws: Dictionary = slots[wt_idx]
+				if bool(ws["tilled"]) and not bool(ws["watered_today"]):
+					ws["watered_today"] = true
+					var wm: StandardMaterial3D = ws["mound_mat"]
+					wm.albedo_color = COL_SOIL_WATERED
+					w_cnt += 1
 			if player_inside.has_method("show_notification"):
-				player_inside.show_notification("Plot #%d ko paani de diya!" % (idx + 1))
+				if w_cnt > 1:
+					player_inside.show_notification("%d Plots ko paani de diya!" % w_cnt)
+				else:
+					player_inside.show_notification("Plot #%d ko paani de diya!" % (idx + 1))
+			_trigger_auto_save()
 		else:
 			if player_inside.has_method("show_notification"):
 				player_inside.show_notification("Balti khali hai! Nadi (River) par jakar balti bharein.")
+
+func _trigger_auto_save() -> void:
+	var sm := get_node_or_null("/root/SaveManager")
+	if sm:
+		sm.save_full_game(sm.active_slot, true)
 
 func _get_aimed_slot_index(player: Node3D) -> int:
 	var forward := -player.global_transform.basis.z
 	forward.y = 0.0
 	forward = forward.normalized()
-	var best_idx := -1
-	var best_score := 999.0
+	var best_idx: int = -1
+	var best_score: float = 999.0
 	for i in range(slots.size()):
 		var holder: Node3D = slots[i]["holder"]
 		var to_slot := holder.global_position - player.global_position
 		to_slot.y = 0.0
-		var dist := to_slot.length()
+		var dist: float = to_slot.length()
 		if dist > 2.5: continue
-		var dir_dot := forward.dot(to_slot.normalized()) if dist > 0.05 else 1.0
+		var dir_dot: float = forward.dot(to_slot.normalized()) if dist > 0.05 else 1.0
 		if dir_dot < 0.25: continue
-		var score := dist * (1.6 - dir_dot)
+		var score: float = dist * (1.6 - dir_dot)
 		if score < best_score:
 			best_score = score
 			best_idx = i
@@ -352,7 +502,7 @@ func _set_slot_stage(idx: int, new_stage: int) -> void:
 
 	var c_data: CropData = slots[idx]["crop"]
 	var chosen_scene: PackedScene = null
-	var sc := 1.0
+	var sc: float = 1.0
 	if c_data != null:
 		var list: Array[PackedScene] = [c_data.stage_1_model, c_data.stage_2_model, c_data.stage_3_model, c_data.stage_4_model]
 		chosen_scene = list[new_stage - 1]
@@ -367,18 +517,35 @@ func _set_slot_stage(idx: int, new_stage: int) -> void:
 	else:
 		var m_inst := MeshInstance3D.new()
 		m_inst.mesh = fallback_stage_meshes[new_stage - 1]
+		m_inst.rotation.y = float(idx) * 0.9
 		holder.add_child(m_inst)
 
 func _build_fallback_stage_meshes() -> void:
 	var mat := StandardMaterial3D.new()
 	mat.vertex_color_use_as_albedo = true
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 	for stage in range(1, 5):
 		var st := SurfaceTool.new()
 		st.begin(Mesh.PRIMITIVE_TRIANGLES)
-		var h := 0.18 * stage
-		var r := 0.04 * stage
-		st.set_color(COL_LEAF_GRN)
-		st.add_vertex(Vector3(-r, 0, 0)); st.add_vertex(Vector3(r, 0, 0)); st.add_vertex(Vector3(0, h, 0))
+		var h: float = 0.20 * stage
+		var r: float = 0.055 * stage
+		for b in range(3):
+			var ang: float = b * (TAU / 3.0)
+			var rot := Basis(Vector3.UP, ang)
+			st.set_color(COL_STEM_GRN if stage < 3 else COL_LEAF_GRN)
+			st.add_vertex(rot * Vector3(-r, 0.0, 0.0))
+			st.add_vertex(rot * Vector3(r, 0.0, 0.0))
+			st.add_vertex(rot * Vector3(0.0, h, 0.03 * stage))
+		if stage == 4:
+			var f_col := Color(0.95, 0.22, 0.18)
+			var fh := h * 0.65
+			for f in range(3):
+				var fa: float = f * (TAU / 3.0) + 0.5
+				var fp := Vector3(cos(fa) * 0.09, fh, sin(fa) * 0.09)
+				st.set_color(f_col)
+				st.add_vertex(fp + Vector3(-0.04, 0.0, 0.0))
+				st.add_vertex(fp + Vector3(0.04, 0.0, 0.0))
+				st.add_vertex(fp + Vector3(0.0, 0.07, 0.0))
 		st.generate_normals()
 		var m := st.commit()
 		m.surface_set_material(0, mat)

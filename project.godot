@@ -15,6 +15,10 @@ run/main_scene="uid://che1w1ulugjn3"
 config/features=PackedStringArray("4.8", "Mobile")
 config/icon="res://icon.svg"
 
+[autoload]
+
+SaveManeger="*uid://dat7in117c3es"
+
 [display]
 
 window/size/viewport_width=720
@@ -22,6 +26,17 @@ window/size/viewport_height=488
 window/stretch/mode="viewport"
 window/stretch/aspect="expand"
 window/vsync/vsync_mode=0
+
+[file_customization]
+
+folder_colors={
+"res://world/player/tools/": "yellow"
+}
+
+[global_group]
+
+farm_house="This is farm_house"
+p=""
 
 [gui]
 
@@ -40,11 +55,11 @@ common/max_physics_steps_per_frame=4
 [rendering]
 
 rendering_device/driver.windows="d3d12"
-lights_and_shadows/contact_shadow/shadow_length=0
+textures/vram_compression/import_s3tc_bptc=true
+textures/vram_compression/import_etc2_astc=true
 lights_and_shadows/directional_shadow/size=256
 lights_and_shadows/directional_shadow/size.mobile=256
 lights_and_shadows/directional_shadow/soft_shadow_filter_quality=0
-lights_and_shadows/multi_bounce_occlusion/enabled=true
 lights_and_shadows/positional_shadow/soft_shadow_filter_quality=0
 reflections/sky_reflections/roughness_layers=1
 reflections/sky_reflections/texture_array_reflections=false
@@ -58,5 +73,9 @@ global_illumination/gi/use_half_resolution=true
 global_illumination/sdfgi/probe_ray_count=0
 global_illumination/sdfgi/frames_to_converge=0
 global_illumination/sdfgi/frames_to_update_lights=4
-lights_and_shadows/positional_shadow/atlas_quadrant_2_subdiv=2
-lights_and_shadows/positional_shadow/atlas_quadrant_3_subdiv=2
+lights_and_shadows/positional_shadow/atlas_size=256
+lights_and_shadows/positional_shadow/atlas_size.mobile=256
+lights_and_shadows/positional_shadow/atlas_quadrant_0_subdiv=0
+lights_and_shadows/positional_shadow/atlas_quadrant_1_subdiv=0
+lights_and_shadows/positional_shadow/atlas_quadrant_2_subdiv=0
+lights_and_shadows/positional_shadow/atlas_quadrant_3_subdiv=0

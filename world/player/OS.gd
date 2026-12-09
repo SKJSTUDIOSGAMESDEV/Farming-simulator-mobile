@@ -2,10 +2,10 @@ class_name PhoneAppData
 extends Resource
 
 enum AppFunctionType {
-	SEED_MARKET,    # Phone se Seeds kharidne ke liye
-	MANDI_RATES,    # Aaj ke Mandi bhav dekhne aur Bag ki fasal bechne ke liye
-	FARM_BANK,      # Balance & Farm Khata (Ledger) dekhne ke liye
-	WEATHER_SLEEP   # Mausam aur agle din (06:00 AM) tak sone ke liye
+	SEED_MARKET,
+	MANDI_RATES,
+	FARM_BANK,
+	WEATHER_SLEEP
 }
 
 @export_group("App Identity & Icon")

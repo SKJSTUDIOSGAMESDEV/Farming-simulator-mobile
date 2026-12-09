@@ -1,0 +1,11 @@
+[gd_resource type="Resource" script_class="ToolData" format=3 uid="uid://bawfmf8buqkrg"]
+
+[ext_resource type="PackedScene" uid="uid://blh8lv7tfynop" path="res://world/player/tools/hoge.glb" id="1_odpfn"]
+[ext_resource type="Script" uid="uid://cbgkudnbno37" path="res://world/player/tools/tool_data.gd" id="2_6jq0c"]
+
+[resource]
+script = ExtResource("2_6jq0c")
+hand_model_scene = ExtResource("1_odpfn")
+model_rotation_deg = Vector3(0, 180, 0)
+upgrade_prices = Array[int]([0, 1000, 1200, 3000])
+metadata/_custom_type_script = "uid://cbgkudnbno37"

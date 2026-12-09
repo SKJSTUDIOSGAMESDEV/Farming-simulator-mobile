@@ -1,0 +1,23 @@
+[gd_resource type="Resource" script_class="CropData" format=3 uid="uid://cxiuibdwi8elp"]
+
+[ext_resource type="Script" uid="uid://ct21otc44dajn" path="res://Grow/cropdata.gd" id="1_vjpxw"]
+[ext_resource type="PackedScene" uid="uid://scm004trrm2o" path="res://Grow/Wheat/wheat_stage_1_sprout.tscn" id="2_dhk0x"]
+[ext_resource type="PackedScene" uid="uid://i547mm2x0xd3" path="res://Grow/Wheat/wheat_stage_2_vegetative.tscn" id="3_7tnsg"]
+[ext_resource type="PackedScene" uid="uid://dak0mg8tw5608" path="res://Grow/Wheat/wheat_stage_3_heading.tscn" id="4_5kw7b"]
+[ext_resource type="PackedScene" uid="uid://bu00u45x54joc" path="res://Grow/Wheat/wheat_stage_4_harvest.tscn" id="5_tmty4"]
+
+[resource]
+script = ExtResource("1_vjpxw")
+crop_name = "Wheat"
+seed_item_id = "W_S"
+harvest_item_id = "W"
+harvest_display_name = "Fresh Wheat"
+seed_buy_price = 20
+crop_sell_price = 2
+max_daily_sell_quota = 500
+harvest_yield = 20
+stage_1_model = ExtResource("2_dhk0x")
+stage_2_model = ExtResource("3_7tnsg")
+stage_3_model = ExtResource("4_5kw7b")
+stage_4_model = ExtResource("5_tmty4")
+metadata/_custom_type_script = "uid://ct21otc44dajn"

@@ -27,6 +27,7 @@ var long_press_triggered: bool = false
 const LONG_PRESS_DURATION := 0.55
 
 func _ready() -> void:
+	add_to_group("phone_os")
 	call_deferred("_boot_phone_os")
 
 func _boot_phone_os() -> void:
@@ -46,6 +47,33 @@ func _boot_phone_os() -> void:
 			installed_app_list.append(a)
 
 	_build_phone_shell()
+
+# ==========================================================
+# SAVE & LOAD EXPORT / IMPORT FOR INSTALLED PHONE APPS
+# ==========================================================
+func export_save_state() -> Array[String]:
+	var ids: Array[String] = []
+	for app in installed_app_list:
+		if app != null:
+			ids.append(app.app_id)
+	return ids
+
+func import_save_state(saved_ids: Array[String]) -> void:
+	if saved_ids.is_empty():
+		return
+	installed_app_list.clear()
+	var pool: Array[BasePhoneApp] = []
+	pool.append_array(preinstalled_apps)
+	pool.append_array(play_store_catalog)
+
+	for id_str in saved_ids:
+		for candidate in pool:
+			if candidate != null and candidate.app_id == id_str and not _is_app_installed(candidate.app_id):
+				installed_app_list.append(candidate)
+				break
+
+	if app_grid != null:
+		_close_active_app()
 
 func _process(delta: float) -> void:
 	if status_time_lbl and day_night_ref and day_night_ref.has_method("get_formatted_time"):
@@ -95,7 +123,7 @@ func _build_phone_shell() -> void:
 	bat_lbl.add_theme_color_override("font_color", Color(0.35, 0.95, 0.45))
 	s_row.add_child(bat_lbl)
 
-	# Top App Navigation Bar (Hidden on Home Screen)
+	# Top App Navigation Bar
 	top_nav_bar = HBoxContainer.new()
 	top_nav_bar.visible = false
 	root_vbox.add_child(top_nav_bar)
@@ -147,10 +175,8 @@ func _refresh_home_screen() -> void:
 	for c in app_grid.get_children():
 		c.queue_free()
 
-	# 1. Always show inbuilt Google Play Store Icon first
 	app_grid.add_child(_create_play_store_tile())
 
-	# 2. Show all Installed App Resources (YT, Insta, etc.)
 	for app_res in installed_app_list:
 		if app_res != null:
 			app_grid.add_child(_create_installed_app_tile(app_res))
@@ -199,7 +225,6 @@ func _create_installed_app_tile(app_res: BasePhoneApp) -> VBoxContainer:
 	sb.set_border_width_all(2); sb.set_corner_radius_all(18)
 	btn.add_theme_stylebox_override("normal", sb); btn.add_theme_stylebox_override("hover", sb)
 
-	# Detect Long-Press (Hold) vs Short-Tap (Open App)
 	var ar := app_res
 	btn.button_down.connect(func():
 		holding_app = ar
@@ -244,7 +269,7 @@ func _open_google_play_store() -> void:
 
 	if play_store_catalog.is_empty():
 		var empty_lbl := Label.new()
-		empty_lbl.text = "PhoneOS Inspector mein 'Play Store Catalog' array mein YTAppResource aur InstaAppResource add karein!"
+		empty_lbl.text = "PhoneOS Inspector mein 'Play Store Catalog' array mein Apps add karein!"
 		empty_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		empty_lbl.add_theme_font_size_override("font_size", 12)
 		list.add_child(empty_lbl)
@@ -297,6 +322,9 @@ func install_app(app_res: BasePhoneApp) -> void:
 		return
 	installed_app_list.append(app_res)
 	_refresh_home_screen()
+	var sm := get_node_or_null("/root/SaveManager")
+	if sm:
+		sm.save_full_game(sm.active_slot, true)
 	if player_ref and player_ref.has_method("show_notification"):
 		player_ref.show_notification("%s Installed on Phone!" % app_res.app_name)
 
@@ -307,6 +335,9 @@ func uninstall_app(app_res: BasePhoneApp) -> void:
 		if installed_app_list[i].app_id == app_res.app_id:
 			installed_app_list.remove_at(i)
 	_refresh_home_screen()
+	var sm := get_node_or_null("/root/SaveManager")
+	if sm:
+		sm.save_full_game(sm.active_slot, true)
 	if player_ref and player_ref.has_method("show_notification"):
 		player_ref.show_notification("%s Uninstalled!" % app_res.app_name)
 
@@ -328,7 +359,6 @@ func _launch_app_resource(app_res: BasePhoneApp) -> void:
 	for c in app_container.get_children():
 		c.queue_free()
 
-	# App Resource apna UI aur Work logic khud yahan build karega!
 	app_res.build_app_ui(app_container, player_ref, day_night_ref, self)
 
 func _close_active_app() -> void:

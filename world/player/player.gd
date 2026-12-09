@@ -1,19 +1,29 @@
 extends CharacterBody3D
 
 signal interact_pressed
-signal bag_toggled(is_open: bool)
 signal phone_toggled(is_open: bool)
 signal inventory_changed
 signal money_changed(new_amount: int)
 signal active_tool_changed(tool_id: String)
 
-enum ToolType { EMPTY, KODALI, SEED, BUCKET }
+enum ToolType { EMPTY, KODALI, SEED, BUCKET, FOOD }
+
+@export_group("ToolData Resources (.tres)")
+@export var kodali_data: ToolData
+@export var bucket_data: ToolData
 
 @export_group("Movement Settings")
 @export var walk_speed: float = 5.0
 @export var run_speed: float = 8.5
 @export var jump_velocity: float = 4.6
 @export var max_step_height: float = 0.35
+
+@export_group("Survival Stats (HP, Stamina, Hunger, Water)")
+@export var max_stat_value: float = 100.0
+@export var stamina_drain_per_sec: float = 14.0
+@export var stamina_regen_per_sec: float = 11.0
+@export var hunger_drain_per_sec: float = 0.22
+@export var water_drain_per_sec: float = 0.30
 
 @export_group("FPS Camera & Animations")
 @export var eye_height: float = 1.58
@@ -26,12 +36,15 @@ enum ToolType { EMPTY, KODALI, SEED, BUCKET }
 @export var base_fov: float = 75.0
 @export var sprint_fov: float = 82.0
 
-@export_group("Custom Hand Tool Models (.glb / .tscn)")
+@export_group("3D Hand Models (.glb / .tscn - Empty = Inbuilt Model Banega)")
 @export var kodali_model_scene: PackedScene
 @export var bucket_model_scene: PackedScene
+@export var default_seed_pouch_glb: PackedScene
+@export var default_harvest_food_glb: PackedScene
 @export var max_bucket_water: int = 5
 
-@export_group("Seed & Mandi Resources (Daily Stock & Save System)")
+@export_group("Master Crop, Seed & Mandi Resources")
+@export var registered_crops: Array[CropData] = []
 @export var registered_seeds: Array[SeedItemData] = []
 @export var registered_mandi_crops: Array[MandiCropEntry] = []
 @export var starting_money: int = 500
@@ -43,21 +56,45 @@ enum ToolType { EMPTY, KODALI, SEED, BUCKET }
 @export var player_height: float = 1.72
 @export var player_radius: float = 0.28
 
+const MAX_UPGRADE_LEVEL := 4
+const UPGRADE_PRICES: Array[int] = [0, 300, 750, 1500]
+
+var kodali_level: int = 1
+var bucket_level: int = 1
+var stamina_level: int = 1
+var speed_level: int = 1
+var bag_level: int = 1
+var max_bag_slots: int = 12
+
 var money: int = 500
+var hp: float = 100.0
+var stamina: float = 100.0
+var hunger: float = 100.0
+var water: float = 100.0
+
 var current_tool: ToolType = ToolType.EMPTY
+var held_tool_data: ToolData = null
+var held_physical_tool: RigidBody3D = null
+var _picked_visual_clone: Node3D = null
 var bucket_water_charges: int = 0
 var equipped_seed_id: String = ""
-var selected_bag_item_id: String = ""
+var equipped_food_id: String = ""
+
+# Bag ke andar stored tools (Kodali / Bucket) ka reference
+var stowed_physical_tools: Dictionary = {} # tool_id -> RigidBody3D
+var nearby_interactable: Node = null
+var current_interactable: Node = null
 
 var hand_holder: Node3D
 var kodali_visual: Node3D
 var bucket_visual: Node3D
 var seed_hand_holder: Node3D
+var food_hand_holder: Node3D
 var tool_swing_timer: float = 0.0
+var eat_anim_timer: float = 0.0
 
 var bag_items: Dictionary = {}
-var bag_slot_buttons: Array[Button] = []
-var equip_seed_btn: Button
+var current_bag_filter: String = "all" # "all", "seed", "harvest", "tool"
 
 var joy_vector: Vector2 = Vector2.ZERO
 var joy_touch_index: int = -1
@@ -75,18 +112,40 @@ var hud_layer: CanvasLayer
 var hud_margin: MarginContainer
 var joy_base: Control
 var joy_knob: Control
-var bag_panel: PanelContainer
 var phone_frame: PanelContainer
 var phone_screen_container: Control
+var bag_panel: PanelContainer
+var bag_list_vbox: VBoxContainer
+var bag_cap_lbl: Label
+var bag_tab_buttons: Dictionary = {}
 var toast_label: Label
 var toast_timer: float = 0.0
 var clock_label: Label
 var money_label: Label
-var tool_buttons: Array[Button] = []
+var held_tool_label: Label
+var hand_under_tool_btn: Button
+var drop_tool_btn: Button
+var eat_btn: Button
 var day_night_ref: Node = null
+
+var hp_bar: ProgressBar
+var stamina_bar: ProgressBar
+var hunger_bar: ProgressBar
+var water_bar: ProgressBar
+var hp_val_lbl: Label
+var stamina_val_lbl: Label
+var hunger_val_lbl: Label
+var water_val_lbl: Label
+
+var sfx_players: Dictionary = {}
+var step_audio_timer: float = 0.0
+var hunger_warn_cooldown: float = 0.0
+var water_warn_cooldown: float = 0.0
+var stamina_warn_cooldown: float = 0.0
 
 func _ready() -> void:
 	add_to_group("player")
+	_ensure_save_manager()
 	_configure_expand_mode()
 
 	floor_max_angle = deg_to_rad(52.0)
@@ -99,15 +158,32 @@ func _ready() -> void:
 		_adjust_player_scale()
 	_setup_fps_camera()
 	_setup_hand_tools()
+	_setup_procedural_sfx()
 	_build_responsive_mobile_hud()
 
+	_auto_discover_world_resources()
 	_reset_all_daily_stocks()
 	load_player_data()
+	_apply_upgrade_stats()
+	_update_survival_hud()
 
 	_equip_tool(ToolType.EMPTY)
 	get_viewport().size_changed.connect(_on_viewport_resized)
 	_on_viewport_resized()
-	call_deferred("_find_day_night")
+	call_deferred("_post_scene_ready_sync")
+
+func _post_scene_ready_sync() -> void:
+	_find_day_night()
+	_auto_discover_world_resources()
+	_enrich_existing_bag_prices()
+
+func _ensure_save_manager() -> void:
+	if get_tree().root.get_node_or_null("SaveManager") == null:
+		var scr := load("res://world/player/save_maneger.gd")
+		if scr:
+			var node: Node = scr.new()
+			node.name = "SaveManager"
+			get_tree().root.add_child(node)
 
 func _find_day_night() -> void:
 	day_night_ref = get_tree().get_first_node_in_group("day_night_system")
@@ -115,7 +191,84 @@ func _find_day_night() -> void:
 		if not day_night_ref.new_day_started.is_connected(_on_new_day_restock):
 			day_night_ref.new_day_started.connect(_on_new_day_restock)
 
+# ==========================================================
+# AUTOMATIC CROP / SEED / HARVEST DATA DISCOVERY
+# ==========================================================
+func _auto_discover_world_resources() -> void:
+	# 1. FarmPlotArea3D se sabhi CropData automatic collect karo
+	for area in get_tree().get_nodes_in_group("farm_plot_areas"):
+		if "available_crops" in area:
+			for c in area.available_crops:
+				if c != null and not registered_crops.has(c):
+					registered_crops.append(c)
+
+	# 2. Scene ke kisi bhi shop / mandi / phone node se bhi crops/seeds sync karo
+	for node in get_tree().root.find_children("*", "", true, false):
+		if "available_crops" in node and node.available_crops is Array:
+			for c in node.available_crops:
+				if c is CropData and not registered_crops.has(c):
+					registered_crops.append(c)
+		if "available_seeds" in node and node.available_seeds is Array:
+			for s in node.available_seeds:
+				if s is SeedItemData and not registered_seeds.has(s):
+					registered_seeds.append(s)
+
+func _enrich_existing_bag_prices() -> void:
+	for item_id in bag_items.keys():
+		var iid: String = str(item_id)
+		if bool(bag_items[iid].get("is_tool", false)):
+			continue
+		var prices: Dictionary = get_item_market_prices(iid)
+		bag_items[iid]["buy_price"] = prices["buy_price"]
+		bag_items[iid]["sell_price"] = prices["sell_price"]
+
+func get_item_market_prices(item_id: String) -> Dictionary:
+	# Seed ya Harvest ID dono se automatic CropData / SeedItemData / MandiCropEntry dhoondhna
+	var crop_res := _get_crop_by_harvest_id(item_id)
+	if crop_res == null:
+		crop_res = _get_crop_by_seed_id(item_id)
+	if crop_res == null and item_id.begins_with("crop_"):
+		crop_res = _get_crop_by_seed_id(item_id.replace("crop_", "seed_"))
+
+	if crop_res != null:
+		return {
+			"buy_price": int(crop_res.seed_buy_price),
+			"sell_price": int(crop_res.crop_sell_price),
+			"name": crop_res.harvest_display_name if item_id == crop_res.harvest_item_id else (crop_res.crop_name + " Seed"),
+			"color": crop_res.harvest_badge_color
+		}
+
+	var seed_res := _get_seed_resource_by_id(item_id)
+	if seed_res == null and item_id.begins_with("crop_"):
+		seed_res = _get_seed_resource_by_id(item_id.replace("crop_", "seed_"))
+	if seed_res != null:
+		return {
+			"buy_price": int(seed_res.buy_price),
+			"sell_price": int(seed_res.buy_price) + 3,
+			"name": seed_res.seed_name,
+			"color": seed_res.badge_color
+		}
+
+	for m in registered_mandi_crops:
+		if m != null and m.item_id == item_id:
+			return {
+				"buy_price": maxi(1, int(m.base_price) - 3),
+				"sell_price": int(m.base_price),
+				"name": m.crop_name,
+				"color": Color(0.85, 0.65, 0.22)
+			}
+
+	return {
+		"buy_price": int(bag_items.get(item_id, {}).get("buy_price", 120)),
+		"sell_price": int(bag_items.get(item_id, {}).get("sell_price", 123)),
+		"name": str(bag_items.get(item_id, {}).get("name", item_id)),
+		"color": Color(0.35, 0.78, 0.35)
+	}
+
 func _reset_all_daily_stocks() -> void:
+	for c in registered_crops:
+		if c != null:
+			c.reset_daily_limits()
 	for s in registered_seeds:
 		if s != null:
 			s.reset_daily_stock()
@@ -124,46 +277,527 @@ func _reset_all_daily_stocks() -> void:
 			m.reset_daily_quota()
 
 func _on_new_day_restock(_day_num: int) -> void:
+	_auto_discover_world_resources()
 	_reset_all_daily_stocks()
 	save_player_data()
 	show_notification("Naya Din! Dukaan aur Mandi ka stock restock ho gaya hai.")
 
 # ==========================================================
-# 1. SAVE & LOAD SYSTEM (INCLUDING DAILY BUY/SELL STOCKS)
+# 1. SOFT & NATURAL PROCEDURAL SOUND EFFECTS
 # ==========================================================
-func _get_save_file_path() -> String:
-	var slot_code: String = "A"
+func _setup_procedural_sfx() -> void:
+	var sample_rate: int = 22050
+	sfx_players["walk"] = _make_sfx_player(_synth_soft_footstep(sample_rate, 0.085, 78.0, 0.24), -13.0)
+	sfx_players["run"] = _make_sfx_player(_synth_soft_footstep(sample_rate, 0.095, 92.0, 0.30), -11.0)
+	sfx_players["jump"] = _make_sfx_player(_synth_soft_jump(sample_rate, 0.14), -14.0)
+	sfx_players["land"] = _make_sfx_player(_synth_soft_footstep(sample_rate, 0.12, 62.0, 0.34), -10.5)
+	sfx_players["hunger"] = _make_sfx_player(_synth_hunger_growl(sample_rate, 0.40), -9.0)
+	sfx_players["water"] = _make_sfx_player(_synth_water_gulp(sample_rate, 0.30), -8.0)
+	sfx_players["eat"] = _make_sfx_player(_synth_eat_crunch(sample_rate, 0.32), -7.5)
+	sfx_players["stamina"] = _make_sfx_player(_synth_stamina_pant(sample_rate, 0.30), -12.0)
+	sfx_players["bank"] = _make_sfx_player(_synth_bank_chime(sample_rate, 0.38), -6.0)
+	sfx_players["notify"] = _make_sfx_player(_synth_notify_pop(sample_rate, 0.16), -9.0)
+	sfx_players["tool"] = _make_sfx_player(_synth_tool_swing(sample_rate, 0.14), -10.0)
+
+func _make_sfx_player(wav: AudioStreamWAV, vol_db: float) -> AudioStreamPlayer:
+	var p := AudioStreamPlayer.new()
+	p.stream = wav
+	p.volume_db = vol_db
+	add_child(p)
+	return p
+
+func _play_sfx(key: String, pitch_jitter: float = 0.05) -> void:
+	if not sfx_players.has(key):
+		return
+	var p: AudioStreamPlayer = sfx_players[key]
+	if pitch_jitter > 0.0:
+		p.pitch_scale = randf_range(1.0 - pitch_jitter, 1.0 + pitch_jitter)
+	else:
+		p.pitch_scale = 1.0
+	p.play()
+
+func _pack_pcm16(samples: PackedFloat32Array, sample_rate: int) -> AudioStreamWAV:
+	var data := PackedByteArray()
+	data.resize(samples.size() * 2)
+	for i in range(samples.size()):
+		var s: float = clampf(samples[i], -1.0, 1.0)
+		var val: int = int(round(s * 32767.0))
+		data.encode_s16(i * 2, val)
+	var wav := AudioStreamWAV.new()
+	wav.format = AudioStreamWAV.FORMAT_16_BITS
+	wav.mix_rate = sample_rate
+	wav.stereo = false
+	wav.data = data
+	return wav
+
+func _synth_soft_footstep(sr: int, dur: float, base_freq: float, gain: float) -> AudioStreamWAV:
+	var n: int = int(sr * dur)
+	var buf := PackedFloat32Array(); buf.resize(n)
+	var lp1: float = 0.0
+	var lp2: float = 0.0
+	for i in range(n):
+		var t: float = float(i) / sr
+		var attack: float = minf(t / 0.012, 1.0)
+		var env: float = attack * exp(-t * 42.0)
+		var thud: float = sin(TAU * (base_freq * exp(-t * 18.0)) * t) * 0.72
+		lp1 = lerpf(lp1, randf_range(-0.35, 0.35), 0.06)
+		lp2 = lerpf(lp2, lp1, 0.08)
+		buf[i] = (thud + lp2) * env * gain
+	return _pack_pcm16(buf, sr)
+
+func _synth_soft_jump(sr: int, dur: float) -> AudioStreamWAV:
+	var n: int = int(sr * dur)
+	var buf := PackedFloat32Array(); buf.resize(n)
+	var lp: float = 0.0
+	for i in range(n):
+		var t: float = float(i) / sr
+		var env: float = sin(minf(t / dur, 1.0) * PI)
+		var freq: float = lerpf(95.0, 185.0, t / dur)
+		var body: float = sin(TAU * freq * t) * 0.38
+		lp = lerpf(lp, randf_range(-0.20, 0.20), 0.07)
+		buf[i] = (body + lp) * env * 0.32
+	return _pack_pcm16(buf, sr)
+
+func _synth_hunger_growl(sr: int, dur: float) -> AudioStreamWAV:
+	var n: int = int(sr * dur)
+	var buf := PackedFloat32Array(); buf.resize(n)
+	for i in range(n):
+		var t: float = float(i) / sr
+		var env: float = sin((t / dur) * PI)
+		var mod: float = sin(TAU * 10.0 * t) * 14.0
+		var rumble: float = sin(TAU * (64.0 + mod) * t) + 0.4 * sin(TAU * (98.0 - mod) * t)
+		buf[i] = rumble * env * 0.35
+	return _pack_pcm16(buf, sr)
+
+func _synth_water_gulp(sr: int, dur: float) -> AudioStreamWAV:
+	var n: int = int(sr * dur)
+	var buf := PackedFloat32Array(); buf.resize(n)
+	for i in range(n):
+		var t: float = float(i) / sr
+		var pulse: float = absf(sin(TAU * 5.5 * t))
+		var freq: float = lerpf(240.0, 520.0, pulse)
+		var env: float = exp(-t * 5.0) * pulse
+		buf[i] = sin(TAU * freq * t) * env * 0.42
+	return _pack_pcm16(buf, sr)
+
+func _synth_eat_crunch(sr: int, dur: float) -> AudioStreamWAV:
+	var n: int = int(sr * dur)
+	var buf := PackedFloat32Array(); buf.resize(n)
+	var lp: float = 0.0
+	for i in range(n):
+		var t: float = float(i) / sr
+		var bite_env: float = pow(absf(sin(TAU * 4.5 * t)), 1.5) * exp(-t * 3.5)
+		lp = lerpf(lp, randf_range(-0.7, 0.7), 0.28)
+		var tone: float = sin(TAU * 190.0 * t) * 0.22
+		buf[i] = (lp * 0.8 + tone) * bite_env * 0.48
+	return _pack_pcm16(buf, sr)
+
+func _synth_stamina_pant(sr: int, dur: float) -> AudioStreamWAV:
+	var n: int = int(sr * dur)
+	var buf := PackedFloat32Array(); buf.resize(n)
+	var lp1: float = 0.0
+	var lp2: float = 0.0
+	for i in range(n):
+		var t: float = float(i) / sr
+		var breath_env: float = pow(sin((t / dur) * PI), 1.8)
+		lp1 = lerpf(lp1, randf_range(-0.5, 0.5), 0.08)
+		lp2 = lerpf(lp2, lp1, 0.10)
+		buf[i] = lp2 * breath_env * 0.40
+	return _pack_pcm16(buf, sr)
+
+func _synth_bank_chime(sr: int, dur: float) -> AudioStreamWAV:
+	var n: int = int(sr * dur)
+	var buf := PackedFloat32Array(); buf.resize(n)
+	for i in range(n):
+		var t: float = float(i) / sr
+		var f: float = 880.0 if t < 0.13 else 1174.66
+		var local_t: float = t if t < 0.13 else (t - 0.13)
+		var env: float = exp(-local_t * 12.0)
+		var tone: float = sin(TAU * f * t) * 0.55 + sin(TAU * f * 2.0 * t) * 0.15
+		buf[i] = tone * env * 0.45
+	return _pack_pcm16(buf, sr)
+
+func _synth_notify_pop(sr: int, dur: float) -> AudioStreamWAV:
+	var n: int = int(sr * dur)
+	var buf := PackedFloat32Array(); buf.resize(n)
+	for i in range(n):
+		var t: float = float(i) / sr
+		var freq: float = lerpf(440.0, 640.0, minf(t / 0.08, 1.0))
+		var env: float = exp(-t * 20.0)
+		buf[i] = sin(TAU * freq * t) * env * 0.32
+	return _pack_pcm16(buf, sr)
+
+func _synth_tool_swing(sr: int, dur: float) -> AudioStreamWAV:
+	var n: int = int(sr * dur)
+	var buf := PackedFloat32Array(); buf.resize(n)
+	var lp: float = 0.0
+	for i in range(n):
+		var t: float = float(i) / sr
+		var env: float = sin((t / dur) * PI)
+		lp = lerpf(lp, randf_range(-0.4, 0.4), 0.12)
+		buf[i] = (lp + sin(TAU * 135.0 * t) * 0.25) * env * 0.35
+	return _pack_pcm16(buf, sr)
+
+# ==========================================================
+# 2. TOOL & PLAYER UPGRADE SYSTEM
+# ==========================================================
+func get_upgrade_cost(current_lvl: int) -> int:
+	if current_lvl >= MAX_UPGRADE_LEVEL:
+		return -1
+	return UPGRADE_PRICES[current_lvl]
+
+func get_kodali_aoe_radius() -> int:
+	if kodali_data != null:
+		return kodali_data.get_aoe_for_level(kodali_level)
+	return kodali_level - 1
+
+func get_bucket_aoe_radius() -> int:
+	if bucket_data != null:
+		return bucket_data.get_aoe_for_level(bucket_level)
+	return maxi(0, bucket_level - 2)
+
+func _apply_upgrade_stats() -> void:
+	if bucket_data != null:
+		max_bucket_water = bucket_data.get_capacity_for_level(bucket_level)
+	else:
+		var bucket_caps: Array[int] = [5, 5, 10, 15, 25]
+		max_bucket_water = bucket_caps[clampi(bucket_level, 1, 4)]
+
+	var stm_caps: Array[float] = [100.0, 100.0, 130.0, 165.0, 200.0]
+	max_stat_value = stm_caps[clampi(stamina_level, 1, 4)]
+	if stamina_bar:
+		stamina_bar.max_value = max_stat_value
+
+	var walk_speeds: Array[float] = [5.0, 5.0, 5.8, 6.6, 7.5]
+	var run_speeds: Array[float]  = [8.5, 8.5, 9.8, 11.2, 12.8]
+	walk_speed = walk_speeds[clampi(speed_level, 1, 4)]
+	run_speed = run_speeds[clampi(speed_level, 1, 4)]
+
+	var bag_caps: Array[int] = [12, 12, 18, 24, 32]
+	max_bag_slots = bag_caps[clampi(bag_level, 1, 4)]
+
+	_update_held_tool_hud()
+	_update_survival_hud()
+
+func upgrade_item(upgrade_type: String) -> bool:
+	var cur_lvl: int = 1
+	match upgrade_type:
+		"kodali":  cur_lvl = kodali_level
+		"bucket":  cur_lvl = bucket_level
+		"stamina": cur_lvl = stamina_level
+		"speed":   cur_lvl = speed_level
+		"bag":     cur_lvl = bag_level
+		_: return false
+
+	if cur_lvl >= MAX_UPGRADE_LEVEL:
+		show_notification("Pehle se MAX Level (Lv.4) hai!")
+		return false
+
+	var cost: int = get_upgrade_cost(cur_lvl)
+	if money < cost:
+		show_notification("Upgrade ke liye ₹%d chahiye!" % cost)
+		return false
+
+	money -= cost
+	match upgrade_type:
+		"kodali":
+			kodali_level += 1
+			show_notification("KODALI Lv.%d! Ek saath zyada plots till honge." % kodali_level)
+		"bucket":
+			bucket_level += 1
+			_apply_upgrade_stats()
+			bucket_water_charges = max_bucket_water
+			show_notification("BUCKET Lv.%d! Water Capacity: %d" % [bucket_level, max_bucket_water])
+		"stamina":
+			stamina_level += 1
+			_apply_upgrade_stats()
+			stamina = max_stat_value
+			show_notification("STAMINA Lv.%d! Max Stamina: %d" % [stamina_level, int(max_stat_value)])
+		"speed":
+			speed_level += 1
+			show_notification("BOOTS Lv.%d! Walk & Run speed badh gayi." % speed_level)
+		"bag":
+			bag_level += 1
+			show_notification("STORAGE Lv.%d! Ab %d items rakh sakte hain." % [bag_level, max_bag_slots])
+
+	_apply_upgrade_stats()
+	_update_money_label()
+	money_changed.emit(money)
+	_play_sfx("bank", 0.02)
+	save_player_data()
+	return true
+
+# ==========================================================
+# 3. PHYSICAL TOOL PICKUP, BAG STOW (HAND EMPTY) & DROP
+# ==========================================================
+func _get_tool_bag_key(tdata: ToolData) -> String:
+	if tdata == null:
+		return "tool_unknown"
+	if tdata.category == ToolData.ToolCategory.KODALI or tdata.tool_id == "kodali":
+		return "tool_kodali"
+	return "tool_bucket"
+
+func pickup_physical_tool(phys_tool: RigidBody3D) -> bool:
+	if phys_tool == null or phys_tool.tool_data == null:
+		return false
+
+	# Agar haath mein pehle se tool hai to use automatic Bag mein rakh do taaki naya tool pakda ja sake!
+	if current_tool == ToolType.KODALI or current_tool == ToolType.BUCKET:
+		stow_held_tool_to_bag(true)
+
+	var t_key: String = _get_tool_bag_key(phys_tool.tool_data)
+	stowed_physical_tools[t_key] = phys_tool
+
+	# Bag mein tool register karna
+	var is_kodali: bool = (t_key == "tool_kodali")
+	if is_kodali and kodali_data == null:
+		kodali_data = phys_tool.tool_data
+	elif not is_kodali and bucket_data == null:
+		bucket_data = phys_tool.tool_data
+
+	bag_items[t_key] = {
+		"name": phys_tool.tool_data.tool_name,
+		"count": 1,
+		"color": Color(0.32, 0.65, 0.92) if not is_kodali else Color(0.85, 0.62, 0.25),
+		"is_seed": false,
+		"is_tool": true,
+		"tool_category": "kodali" if is_kodali else "bucket"
+	}
+
+	_equip_tool_from_bag(t_key)
+	_play_sfx("notify", 0.05)
+	show_notification("%s utha liya! Niche slot se Bag mein rakhein (Hand Empty) ya DROP karein." % phys_tool.tool_data.tool_name)
+	return true
+
+func _equip_tool_from_bag(t_key: String) -> bool:
+	if not bag_items.has(t_key):
+		return false
+
+	var entry: Dictionary = bag_items[t_key]
+	var is_kodali: bool = (str(entry.get("tool_category", "")) == "kodali" or t_key == "tool_kodali")
+	var phys_tool: RigidBody3D = stowed_physical_tools.get(t_key, null)
+
+	if phys_tool != null and is_instance_valid(phys_tool):
+		held_physical_tool = phys_tool
+		held_tool_data = phys_tool.tool_data
+		phys_tool.visible = false
+		phys_tool.freeze = true
+		phys_tool.global_position = Vector3(0.0, -50.0, 0.0)
+	else:
+		held_physical_tool = null
+		held_tool_data = kodali_data if is_kodali else bucket_data
+
+	if _picked_visual_clone != null and is_instance_valid(_picked_visual_clone):
+		_picked_visual_clone.queue_free()
+		_picked_visual_clone = null
+
+	var found_visual: bool = false
+	if held_physical_tool != null and held_tool_data != null:
+		var cloned_root := Node3D.new()
+		cloned_root.name = "PickedToolExactVisual"
+		for child in held_physical_tool.get_children():
+			if child is MeshInstance3D or (child is Node3D and not (child is CollisionShape3D) and not (child is Area3D) and not (child is Label3D)):
+				var dup := child.duplicate() as Node3D
+				if dup != null:
+					dup.position = Vector3.ZERO
+					cloned_root.add_child(dup)
+					found_visual = true
+		if found_visual:
+			cloned_root.scale = held_tool_data.model_scale
+			cloned_root.position = held_tool_data.model_offset
+			cloned_root.rotation_degrees = held_tool_data.model_rotation_deg
+			hand_holder.add_child(cloned_root)
+			_picked_visual_clone = cloned_root
+			if kodali_visual: kodali_visual.visible = false
+			if bucket_visual: bucket_visual.visible = false
+
+	var target_type: ToolType = ToolType.KODALI if is_kodali else ToolType.BUCKET
+	if not found_visual:
+		_equip_tool(target_type)
+	else:
+		current_tool = target_type
+		if seed_hand_holder: seed_hand_holder.visible = false
+		if food_hand_holder: food_hand_holder.visible = false
+		if drop_tool_btn: drop_tool_btn.visible = true
+		if eat_btn: eat_btn.visible = false
+		_update_held_tool_hud()
+		active_tool_changed.emit(get_active_tool_id())
+
+	if bag_panel and bag_panel.visible:
+		_refresh_bag_ui()
+	return true
+
+# Haath ka tool / seed / food wapas Bag mein rakhna -> Hand Empty ho jayega!
+func stow_held_tool_to_bag(silent: bool = false) -> void:
+	if _picked_visual_clone != null and is_instance_valid(_picked_visual_clone):
+		_picked_visual_clone.queue_free()
+		_picked_visual_clone = null
+
+	if current_tool == ToolType.EMPTY:
+		return
+
+	var prev_name: String = "Item"
+	if current_tool == ToolType.KODALI or current_tool == ToolType.BUCKET:
+		var t_key: String = "tool_kodali" if current_tool == ToolType.KODALI else "tool_bucket"
+		prev_name = held_tool_data.tool_name if held_tool_data != null else ("Kodali" if current_tool == ToolType.KODALI else "Bucket")
+		if not bag_items.has(t_key):
+			bag_items[t_key] = {
+				"name": prev_name,
+				"count": 1,
+				"color": Color(0.85, 0.62, 0.25) if current_tool == ToolType.KODALI else Color(0.32, 0.65, 0.92),
+				"is_seed": false,
+				"is_tool": true,
+				"tool_category": "kodali" if current_tool == ToolType.KODALI else "bucket"
+			}
+		if held_physical_tool != null:
+			stowed_physical_tools[t_key] = held_physical_tool
+	elif current_tool == ToolType.SEED and equipped_seed_id != "":
+		prev_name = str(bag_items.get(equipped_seed_id, {}).get("name", "Seed"))
+		equipped_seed_id = ""
+		_update_seed_hand_visual()
+	elif current_tool == ToolType.FOOD and equipped_food_id != "":
+		prev_name = str(bag_items.get(equipped_food_id, {}).get("name", "Fasal"))
+		equipped_food_id = ""
+		_update_food_hand_visual()
+
+	held_physical_tool = null
+	held_tool_data = null
+	_equip_tool(ToolType.EMPTY)
+	if bag_panel and bag_panel.visible:
+		_refresh_bag_ui()
+	save_player_data()
+
+	if not silent:
+		_play_sfx("notify", 0.05)
+		show_notification("%s Bag mein rakh diya! Ab Hand Empty hai." % prev_name, 1.8)
+
+# Hand ke niche wale Tool Slot button ko dabane par toggle (Bag mein rakho / Bag se nikalo)
+func _on_hand_under_tool_slot_pressed() -> void:
+	if current_tool != ToolType.EMPTY:
+		stow_held_tool_to_bag(false)
+		return
+
+	# Agar haath khali hai to Bag mein rakha pehla Tool (Kodali ya Bucket) haath mein le aao
+	for t_key in ["tool_kodali", "tool_bucket"]:
+		if bag_items.has(t_key):
+			_equip_tool_from_bag(t_key)
+			_play_sfx("notify", 0.05)
+			show_notification("%s Bag se nikal kar haath mein le liya!" % bag_items[t_key]["name"], 1.8)
+			return
+
+	# Agar koi tool bag mein nahi hai to Bag khol do
+	_toggle_bag_panel()
+	show_notification("Bag mein koi tool nahi hai! Zameen se Kodali/Bucket uthayein.", 2.0)
+
+func drop_physical_tool(specific_tool_key: String = "") -> void:
+	if _picked_visual_clone != null and is_instance_valid(_picked_visual_clone):
+		_picked_visual_clone.queue_free()
+		_picked_visual_clone = null
+
+	var t_key: String = specific_tool_key
+	if t_key == "":
+		if current_tool == ToolType.KODALI:
+			t_key = "tool_kodali"
+		elif current_tool == ToolType.BUCKET:
+			t_key = "tool_bucket"
+
+	var phys_to_drop: RigidBody3D = held_physical_tool
+	if phys_to_drop == null and t_key != "":
+		phys_to_drop = stowed_physical_tools.get(t_key, null)
+
+	var tool_name: String = "Tool"
+	if t_key != "" and bag_items.has(t_key):
+		tool_name = str(bag_items[t_key]["name"])
+		bag_items.erase(t_key)
+		stowed_physical_tools.erase(t_key)
+	elif held_tool_data != null:
+		tool_name = held_tool_data.tool_name
+
+	if phys_to_drop != null and is_instance_valid(phys_to_drop):
+		var cam_origin: Vector3 = fps_camera.global_position if fps_camera else (global_position + Vector3(0.0, 1.4, 0.0))
+		var forward: Vector3 = -fps_camera.global_transform.basis.z if fps_camera else -global_transform.basis.z
+		var drop_pos: Vector3 = cam_origin + forward.normalized() * 1.15
+		drop_pos.y = maxf(global_position.y + 0.45, drop_pos.y)
+
+		var drop_tf := Transform3D(Basis(Vector3.UP, rotation.y), drop_pos)
+		if phys_to_drop.has_method("place_at_world_transform"):
+			phys_to_drop.place_at_world_transform(drop_tf, forward.normalized() * 1.2)
+		else:
+			phys_to_drop.global_transform = drop_tf
+			phys_to_drop.visible = true
+			phys_to_drop.freeze = false
+
+	held_physical_tool = null
+	held_tool_data = null
+	_equip_tool(ToolType.EMPTY)
+	if bag_panel and bag_panel.visible:
+		_refresh_bag_ui()
+	save_player_data()
+
+	_play_sfx("notify", 0.05)
+	show_notification("%s zameen par rakh (DROP) diya!" % tool_name, 1.6)
+
+func restore_held_tool_on_load(saved_tool_id: String) -> void:
+	if saved_tool_id == "kodali" and bag_items.has("tool_kodali"):
+		_equip_tool_from_bag("tool_kodali")
+	elif saved_tool_id == "bucket" and bag_items.has("tool_bucket"):
+		_equip_tool_from_bag("tool_bucket")
+	elif saved_tool_id == "seed" and equipped_seed_id != "" and has_item(equipped_seed_id, 1):
+		_update_seed_hand_visual()
+		_equip_tool(ToolType.SEED)
+	elif saved_tool_id == "food" and equipped_food_id != "" and has_item(equipped_food_id, 1):
+		_update_food_hand_visual()
+		_equip_tool(ToolType.FOOD)
+	else:
+		_equip_tool(ToolType.EMPTY)
+
+# ==========================================================
+# 4. SAVE & LOAD SYSTEM
+# ==========================================================
+func _get_active_slot() -> String:
+	var sm := get_tree().root.get_node_or_null("SaveManager")
+	if sm:
+		return sm.active_slot
 	if get_tree().root.has_meta("active_save_slot"):
-		slot_code = str(get_tree().root.get_meta("active_save_slot"))
-	return "user://player_save_%s.tres" % slot_code
+		return str(get_tree().root.get_meta("active_save_slot"))
+	return "A"
 
 func save_player_data() -> void:
 	if not auto_save_enabled:
 		return
-	var data := PlayerSaveData.new()
-	data.money = money
-	data.bag_items = bag_items.duplicate(true)
-	data.equipped_seed_id = equipped_seed_id
-	data.bucket_water_charges = bucket_water_charges
-
-	for s in registered_seeds:
-		if s != null:
-			data.saved_buy_stocks[s.seed_id] = s.current_buy_stock
-	for m in registered_mandi_crops:
-		if m != null:
-			data.saved_sell_quotas[m.item_id] = m.remaining_sell_quota
-
-	ResourceSaver.save(data, _get_save_file_path())
+	var sm := get_tree().root.get_node_or_null("SaveManager")
+	if sm:
+		sm.save_full_game(_get_active_slot(), true)
 
 func load_player_data() -> void:
-	var path := _get_save_file_path()
-	if ResourceLoader.exists(path):
-		var data := ResourceLoader.load(path) as PlayerSaveData
+	var sm := get_tree().root.get_node_or_null("SaveManager")
+	var slot: String = _get_active_slot()
+	if sm and sm.has_save(slot):
+		var data: PlayerSaveData = sm.get_slot_summary(slot)
 		if data != null:
+			global_position = data.player_position
+			rotation.y = data.player_rotation_y
 			money = data.money
+			hp = data.hp
+			stamina = data.stamina
+			hunger = data.hunger
+			water = data.water
 			bag_items = data.bag_items.duplicate(true)
 			equipped_seed_id = data.equipped_seed_id
 			bucket_water_charges = data.bucket_water_charges
+
+			if "kodali_level" in data: kodali_level = maxi(1, int(data.get("kodali_level")))
+			if "bucket_level" in data: bucket_level = maxi(1, int(data.get("bucket_level")))
+			if "stamina_level" in data: stamina_level = maxi(1, int(data.get("stamina_level")))
+			if "speed_level" in data: speed_level = maxi(1, int(data.get("speed_level")))
+			if "bag_level" in data: bag_level = maxi(1, int(data.get("bag_level")))
+
+			for c in registered_crops:
+				if c != null:
+					if data.saved_buy_stocks.has(c.seed_item_id):
+						c.current_buy_stock = int(data.saved_buy_stocks[c.seed_item_id])
+					if data.saved_sell_quotas.has(c.harvest_item_id):
+						c.remaining_sell_quota = int(data.saved_sell_quotas[c.harvest_item_id])
 
 			for s in registered_seeds:
 				if s != null and data.saved_buy_stocks.has(s.seed_id):
@@ -172,45 +806,304 @@ func load_player_data() -> void:
 				if m != null and data.saved_sell_quotas.has(m.item_id):
 					m.remaining_sell_quota = int(data.saved_sell_quotas[m.item_id])
 
+			_enrich_existing_bag_prices()
+			_apply_upgrade_stats()
 			_update_seed_hand_visual()
-			_refresh_bag_ui()
-			_update_hotbar_labels()
+			_update_held_tool_hud()
 			_update_money_label()
+			_update_survival_hud()
 			return
 
 	money = starting_money
+	hp = max_stat_value
+	stamina = max_stat_value
+	hunger = max_stat_value
+	water = max_stat_value
 	bag_items.clear()
 	equipped_seed_id = ""
+	equipped_food_id = ""
 	bucket_water_charges = 0
 	_update_money_label()
-	_update_hotbar_labels()
+	_update_held_tool_hud()
+	_update_survival_hud()
 
 # ==========================================================
-# 2. LIMITED STOCK BUY & SELL SHOP FUNCTIONS
+# 5. SURVIVAL, BHOOKH (HUNGER) & EATING HARVESTED FOOD
 # ==========================================================
-func buy_seed_from_shop(seed_res: SeedItemData, quantity: int = 1) -> bool:
-	if seed_res == null or quantity <= 0:
-		return false
+func _process_survival_stats(delta: float, is_moving: bool, sprinting: bool) -> void:
+	var activity_mult: float = 1.85 if sprinting else (1.25 if is_moving else 0.75)
+	hunger = maxf(0.0, hunger - hunger_drain_per_sec * activity_mult * delta)
+	water = maxf(0.0, water - water_drain_per_sec * activity_mult * delta)
 
-	if seed_res.current_buy_stock < quantity:
-		show_notification("%s Out of Stock! Kal subah 6 AM restock hoga." % seed_res.seed_name)
-		return false
+	var max_regen_cap: float = max_stat_value
+	if hunger < 25.0 or water < 25.0:
+		max_regen_cap = max_stat_value * 0.55
 
-	var total_cost := seed_res.buy_price * quantity
+	if sprinting:
+		stamina = maxf(0.0, stamina - stamina_drain_per_sec * delta)
+		if stamina <= 1.0:
+			is_running = false
+			if stamina_warn_cooldown <= 0.0:
+				_play_sfx("stamina", 0.04)
+				show_notification("Stamina khatam! Thoda aaram karein ya fasal khayein.", 2.2)
+				stamina_warn_cooldown = 6.0
+	else:
+		var regen_rate: float = stamina_regen_per_sec * (0.45 if is_moving else 1.0)
+		if stamina < max_regen_cap:
+			stamina = minf(max_regen_cap, stamina + regen_rate * delta)
+
+	if hunger <= 0.0 or water <= 0.0:
+		hp = maxf(10.0, hp - 1.4 * delta)
+	elif hunger > 60.0 and water > 60.0 and hp < 100.0:
+		hp = minf(100.0, hp + 0.8 * delta)
+
+	if hunger_warn_cooldown > 0.0: hunger_warn_cooldown -= delta
+	if water_warn_cooldown > 0.0: water_warn_cooldown -= delta
+	if stamina_warn_cooldown > 0.0: stamina_warn_cooldown -= delta
+
+	if hunger <= 25.0 and hunger_warn_cooldown <= 0.0:
+		_play_sfx("hunger", 0.05)
+		show_notification("Bhookh lagi hai! Bag se harvest fasal pakad kar EAT karein.", 2.8)
+		hunger_warn_cooldown = 16.0
+
+	if water <= 20.0 and water_warn_cooldown <= 0.0:
+		_play_sfx("water", 0.05)
+		show_notification("Pyaas lagi hai! Nadi ke paas jakar paani piyein.", 2.5)
+		water_warn_cooldown = 18.0
+
+	_update_survival_hud()
+
+func consume_work_energy(stamina_cost: float, hunger_cost: float = 1.2, water_cost: float = 1.8) -> bool:
+	if stamina < stamina_cost:
+		_play_sfx("stamina", 0.04)
+		show_notification("Kaam karne ke liye Stamina kam hai! (%d/%d)" % [int(stamina), int(stamina_cost)])
+		return false
+	stamina = maxf(0.0, stamina - stamina_cost)
+	hunger = maxf(0.0, hunger - hunger_cost)
+	water = maxf(0.0, water - water_cost)
+	_update_survival_hud()
+	return true
+
+func drink_river_water() -> void:
+	water = minf(100.0, water + 45.0)
+	stamina = minf(max_stat_value, stamina + 15.0)
+	_play_sfx("water", 0.04)
+	_update_survival_hud()
+	save_player_data()
+	show_notification("Nadi ka taaza paani piya! Water +45")
+
+func hold_harvest_item_in_hand(harvest_id: String) -> bool:
+	if not has_item(harvest_id, 1):
+		show_notification("Yeh item aapke Bag mein nahi hai!")
+		return false
+	if current_tool == ToolType.KODALI or current_tool == ToolType.BUCKET:
+		stow_held_tool_to_bag(true)
+	equipped_food_id = harvest_id
+	_update_food_hand_visual()
+	_equip_tool(ToolType.FOOD)
+	if bag_panel and bag_panel.visible:
+		bag_panel.visible = false
+	show_notification("%s haath mein le liya! EAT dabayein khane ke liye." % bag_items[harvest_id]["name"], 2.4)
+	return true
+
+func eat_held_food() -> bool:
+	if current_tool != ToolType.FOOD or equipped_food_id == "":
+		show_notification("Haath mein koi khane ki fasal nahi hai! BAG se pakdein.")
+		return false
+	return eat_harvested_crop(equipped_food_id)
+
+func eat_harvested_crop(harvest_id: String) -> bool:
+	if not has_item(harvest_id, 1):
+		return false
+	var item_name: String = str(bag_items[harvest_id]["name"])
+	var crop_res := _get_crop_by_harvest_id(harvest_id)
+	var h_gain: float = crop_res.hunger_restore if crop_res != null else 30.0
+	var hp_gain: float = crop_res.hp_restore if crop_res != null else 10.0
+	var stm_gain: float = crop_res.stamina_restore if crop_res != null else 18.0
+
+	if consume_item(harvest_id, 1):
+		hunger = minf(100.0, hunger + h_gain)
+		hp = minf(100.0, hp + hp_gain)
+		stamina = minf(max_stat_value, stamina + stm_gain)
+		eat_anim_timer = 0.45
+		_play_sfx("eat", 0.06)
+		_update_survival_hud()
+		save_player_data()
+		show_notification("%s khaya! Bhookh +%d, HP +%d, Stamina +%d" % [item_name, int(h_gain), int(hp_gain), int(stm_gain)])
+		return true
+	return false
+
+func get_held_bag_item_id() -> String:
+	if current_tool == ToolType.FOOD and equipped_food_id != "" and has_item(equipped_food_id, 1):
+		return equipped_food_id
+	if current_tool == ToolType.SEED and equipped_seed_id != "" and has_item(equipped_seed_id, 1):
+		return equipped_seed_id
+	return ""
+
+func _update_survival_hud() -> void:
+	if hp_bar:
+		hp_bar.value = hp
+		hp_val_lbl.text = "%d" % int(round(hp))
+	if stamina_bar:
+		stamina_bar.max_value = max_stat_value
+		stamina_bar.value = stamina
+		stamina_val_lbl.text = "%d" % int(round(stamina))
+	if hunger_bar:
+		hunger_bar.value = hunger
+		hunger_val_lbl.text = "%d" % int(round(hunger))
+	if water_bar:
+		water_bar.value = water
+		water_val_lbl.text = "%d" % int(round(water))
+
+# ==========================================================
+# 6. UNIFIED CROP BUY, SEED CYCLE & SELL SHOP FUNCTIONS
+# ==========================================================
+func _get_crop_by_seed_id(sid: String) -> CropData:
+	for c in registered_crops:
+		if c != null and c.seed_item_id == sid:
+			return c
+	for area in get_tree().get_nodes_in_group("farm_plot_areas"):
+		if "available_crops" in area:
+			for c in area.available_crops:
+				if c != null and c.seed_item_id == sid:
+					return c
+	return null
+
+func _get_crop_by_harvest_id(hid: String) -> CropData:
+	for c in registered_crops:
+		if c != null and c.harvest_item_id == hid:
+			return c
+	for area in get_tree().get_nodes_in_group("farm_plot_areas"):
+		if "available_crops" in area:
+			for c in area.available_crops:
+				if c != null and c.harvest_item_id == hid:
+					return c
+	return null
+
+func cycle_owned_seeds() -> void:
+	if current_tool == ToolType.KODALI or current_tool == ToolType.BUCKET:
+		stow_held_tool_to_bag(true)
+
+	var owned_seed_ids: Array[String] = []
+	for item_id in bag_items.keys():
+		if bool(bag_items[item_id].get("is_seed", false)) and int(bag_items[item_id].get("count", 0)) > 0:
+			owned_seed_ids.append(str(item_id))
+
+	if owned_seed_ids.is_empty():
+		show_notification("Koi Seed nahi hai! Phone ke Shop app se Seed kharidein.")
+		return
+
+	if current_tool != ToolType.SEED or equipped_seed_id == "":
+		equipped_seed_id = owned_seed_ids[0]
+	else:
+		var idx: int = owned_seed_ids.find(equipped_seed_id)
+		if idx == -1 or idx + 1 >= owned_seed_ids.size():
+			equipped_seed_id = ""
+			_update_seed_hand_visual()
+			_equip_tool(ToolType.EMPTY)
+			show_notification("Seed Bag mein rakh diya (Hand Empty)", 1.4)
+			return
+		else:
+			equipped_seed_id = owned_seed_ids[idx + 1]
+
+	_update_seed_hand_visual()
+	_equip_tool(ToolType.SEED)
+	show_notification("Seed Haath Mein: %s (x%d)" % [bag_items[equipped_seed_id]["name"], int(bag_items[equipped_seed_id]["count"])], 1.8)
+
+func equip_seed_from_phone(seed_id: String) -> bool:
+	if not has_item(seed_id, 1):
+		show_notification("Yeh seed aapke paas nahi hai!")
+		return false
+	if current_tool == ToolType.KODALI or current_tool == ToolType.BUCKET:
+		stow_held_tool_to_bag(true)
+	equipped_seed_id = seed_id
+	_update_seed_hand_visual()
+	_equip_tool(ToolType.SEED)
+	save_player_data()
+	show_notification("%s haath mein le liya!" % bag_items[seed_id]["name"])
+	return true
+
+func buy_crop_seed(crop_res: CropData, quantity: int = 1) -> bool:
+	if crop_res == null or quantity <= 0:
+		return false
+	if not registered_crops.has(crop_res):
+		registered_crops.append(crop_res)
+	if crop_res.current_buy_stock < quantity:
+		show_notification("%s Seed Out of Stock! Kal subah 6 AM restock hoga." % crop_res.crop_name)
+		return false
+	var total_cost: int = crop_res.seed_buy_price * quantity
 	if money < total_cost:
 		show_notification("Paise kam hain! ₹%d chahiye." % total_cost)
 		return false
 
+	crop_res.current_buy_stock -= quantity
+	money -= total_cost
+	add_item(crop_res.seed_item_id, crop_res.crop_name + " Seed", quantity, crop_res.harvest_badge_color, true)
+
+	if current_tool == ToolType.EMPTY:
+		equipped_seed_id = crop_res.seed_item_id
+		_update_seed_hand_visual()
+		_equip_tool(ToolType.SEED)
+
+	_update_money_label()
+	money_changed.emit(money)
+	_play_sfx("bank", 0.02)
+	save_player_data()
+	show_notification("Bank Debit -₹%d | Kharida: +%d %s Seed" % [total_cost, quantity, crop_res.crop_name])
+	return true
+
+func sell_harvested_crop(crop_res: CropData, quantity: int = 1) -> bool:
+	if crop_res == null or quantity <= 0:
+		return false
+	if crop_res.remaining_sell_quota <= 0:
+		show_notification("Mandi ka aaj ka %s limit full hai! Kal bechein." % crop_res.crop_name)
+		return false
+
+	var actual_sell_qty: int = mini(quantity, crop_res.remaining_sell_quota)
+	if not consume_item(crop_res.harvest_item_id, actual_sell_qty):
+		show_notification("Bechne ke liye %s nahi hai!" % crop_res.harvest_display_name)
+		return false
+
+	crop_res.remaining_sell_quota -= actual_sell_qty
+	var earned: int = crop_res.crop_sell_price * actual_sell_qty
+	money += earned
+	_update_money_label()
+	money_changed.emit(money)
+	_play_sfx("bank", 0.02)
+	save_player_data()
+	show_notification("Bank Credit +₹%d | Becha: %d %s" % [earned, actual_sell_qty, crop_res.harvest_display_name])
+	return true
+
+func buy_seed_from_shop(seed_res: SeedItemData, quantity: int = 1) -> bool:
+	if seed_res == null or quantity <= 0:
+		return false
+	if not registered_seeds.has(seed_res):
+		registered_seeds.append(seed_res)
+	if seed_res.current_buy_stock < quantity:
+		show_notification("%s Out of Stock! Kal subah 6 AM restock hoga." % seed_res.seed_name)
+		return false
+	var total_cost: int = seed_res.buy_price * quantity
+	if money < total_cost:
+		show_notification("Paise kam hain! ₹%d chahiye." % total_cost)
+		return false
 	seed_res.current_buy_stock -= quantity
 	money -= total_cost
 	add_item(seed_res.seed_id, seed_res.seed_name, quantity, seed_res.badge_color, true)
+	if current_tool == ToolType.EMPTY:
+		equipped_seed_id = seed_res.seed_id
+		_update_seed_hand_visual()
+		_equip_tool(ToolType.SEED)
 	_update_money_label()
 	money_changed.emit(money)
+	_play_sfx("bank", 0.02)
 	save_player_data()
-	show_notification("Kharida: +%d %s (Stock bacha: %d/%d)" % [quantity, seed_res.seed_name, seed_res.current_buy_stock, seed_res.max_daily_buy_stock])
+	show_notification("Bank Debit -₹%d | Kharida: +%d %s" % [total_cost, quantity, seed_res.seed_name])
 	return true
 
 func buy_seed_by_id(seed_id: String, quantity: int = 1) -> bool:
+	var crop_res := _get_crop_by_seed_id(seed_id)
+	if crop_res != null:
+		return buy_crop_seed(crop_res, quantity)
 	var res := _get_seed_resource_by_id(seed_id)
 	if res == null:
 		show_notification("Seed resource '%s' registered nahi hai!" % seed_id)
@@ -220,23 +1113,21 @@ func buy_seed_by_id(seed_id: String, quantity: int = 1) -> bool:
 func sell_crop_with_limit(mandi_entry: MandiCropEntry, quantity: int = 1) -> bool:
 	if mandi_entry == null or quantity <= 0:
 		return false
-
 	if mandi_entry.remaining_sell_quota <= 0:
 		show_notification("Mandi ka aaj ka %s limit full hai! Kal bechein." % mandi_entry.crop_name)
 		return false
-
-	var actual_sell_qty := mini(quantity, mandi_entry.remaining_sell_quota)
+	var actual_sell_qty: int = mini(quantity, mandi_entry.remaining_sell_quota)
 	if not consume_item(mandi_entry.item_id, actual_sell_qty):
-		show_notification("Bechne ke liye %s bag mein nahi hai!" % mandi_entry.crop_name)
+		show_notification("Bechne ke liye %s nahi hai!" % mandi_entry.crop_name)
 		return false
-
 	mandi_entry.remaining_sell_quota -= actual_sell_qty
-	var earned := mandi_entry.base_price * actual_sell_qty
+	var earned: int = mandi_entry.base_price * actual_sell_qty
 	money += earned
 	_update_money_label()
 	money_changed.emit(money)
+	_play_sfx("bank", 0.02)
 	save_player_data()
-	show_notification("Becha: %d %s (+₹%d) | Limit bacha: %d/%d" % [actual_sell_qty, mandi_entry.crop_name, earned, mandi_entry.remaining_sell_quota, mandi_entry.max_daily_sell_quota])
+	show_notification("Bank Credit +₹%d | Becha: %d %s" % [earned, actual_sell_qty, mandi_entry.crop_name])
 	return true
 
 func _get_seed_resource_by_id(seed_id: String) -> SeedItemData:
@@ -250,7 +1141,7 @@ func _update_money_label() -> void:
 		money_label.text = "₹ %d" % money
 
 # ==========================================================
-# 3. HAND TOOLS & EMPTY HAND SETUP
+# 7. HAND TOOLS, SEED & FOOD VISUALS (.GLB OR INBUILT)
 # ==========================================================
 func _setup_hand_tools() -> void:
 	hand_holder = Node3D.new()
@@ -258,7 +1149,12 @@ func _setup_hand_tools() -> void:
 	hand_holder.position = Vector3(0.32, -0.30, -0.48)
 	fps_camera.add_child(hand_holder)
 
-	if kodali_model_scene != null:
+	if kodali_data != null and kodali_data.hand_model_scene != null:
+		kodali_visual = kodali_data.hand_model_scene.instantiate() as Node3D
+		kodali_visual.scale = kodali_data.model_scale
+		kodali_visual.position = kodali_data.model_offset
+		kodali_visual.rotation_degrees = kodali_data.model_rotation_deg
+	elif kodali_model_scene != null:
 		kodali_visual = kodali_model_scene.instantiate() as Node3D
 		kodali_visual.scale = Vector3.ONE * 0.72
 		kodali_visual.rotation_degrees = Vector3(18.0, -15.0, 8.0)
@@ -271,7 +1167,16 @@ func _setup_hand_tools() -> void:
 	hand_holder.add_child(seed_hand_holder)
 	_update_seed_hand_visual()
 
-	if bucket_model_scene != null:
+	food_hand_holder = Node3D.new()
+	food_hand_holder.name = "FoodHandHolder"
+	hand_holder.add_child(food_hand_holder)
+
+	if bucket_data != null and bucket_data.hand_model_scene != null:
+		bucket_visual = bucket_data.hand_model_scene.instantiate() as Node3D
+		bucket_visual.scale = bucket_data.model_scale
+		bucket_visual.position = bucket_data.model_offset
+		bucket_visual.rotation_degrees = bucket_data.model_rotation_deg
+	elif bucket_model_scene != null:
 		bucket_visual = bucket_model_scene.instantiate() as Node3D
 		bucket_visual.scale = Vector3.ONE * 0.75
 		bucket_visual.position = Vector3(0.04, 0.12, -0.05)
@@ -286,14 +1191,67 @@ func _update_seed_hand_visual() -> void:
 		child.queue_free()
 	if equipped_seed_id == "":
 		return
+
+	var crop_res := _get_crop_by_seed_id(equipped_seed_id)
+	if crop_res != null and crop_res.hand_seed_model != null:
+		var inst := crop_res.hand_seed_model.instantiate()
+		if inst is Node3D:
+			inst.scale = Vector3.ONE * crop_res.hand_model_scale
+		seed_hand_holder.add_child(inst)
+		return
+
 	var res := _get_seed_resource_by_id(equipped_seed_id)
 	if res != null and res.hand_model_scene != null:
 		var inst := res.hand_model_scene.instantiate()
 		if inst is Node3D:
 			inst.scale = Vector3.ONE * res.hand_model_scale
 		seed_hand_holder.add_child(inst)
+	elif default_seed_pouch_glb != null:
+		var inst_def := default_seed_pouch_glb.instantiate()
+		seed_hand_holder.add_child(inst_def)
 	else:
 		seed_hand_holder.add_child(_build_fallback_seed_pouch())
+
+func _update_food_hand_visual() -> void:
+	if food_hand_holder == null:
+		return
+	for child in food_hand_holder.get_children():
+		child.queue_free()
+	if equipped_food_id == "":
+		return
+
+	var crop_res := _get_crop_by_harvest_id(equipped_food_id)
+	if crop_res != null and crop_res.hand_harvest_model != null:
+		var inst := crop_res.hand_harvest_model.instantiate()
+		if inst is Node3D:
+			inst.scale = Vector3.ONE * crop_res.hand_model_scale
+		food_hand_holder.add_child(inst)
+		return
+
+	if default_harvest_food_glb != null:
+		var inst2 := default_harvest_food_glb.instantiate()
+		food_hand_holder.add_child(inst2)
+	else:
+		var col: Color = crop_res.harvest_badge_color if crop_res != null else Color(0.95, 0.25, 0.18)
+		food_hand_holder.add_child(_build_fallback_harvest_food(col))
+
+func _build_fallback_harvest_food(fruit_col: Color) -> Node3D:
+	var root := Node3D.new()
+	var fruit := MeshInstance3D.new()
+	var sm := SphereMesh.new()
+	sm.radius = 0.085; sm.height = 0.16; sm.radial_segments = 12; sm.rings = 8
+	var fmat := StandardMaterial3D.new(); fmat.albedo_color = fruit_col; fmat.roughness = 0.45
+	sm.material = fmat; fruit.mesh = sm; fruit.position = Vector3(0.0, 0.04, 0.0)
+	root.add_child(fruit)
+
+	var leaf := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = Vector3(0.06, 0.015, 0.03)
+	var lmat := StandardMaterial3D.new(); lmat.albedo_color = Color(0.16, 0.62, 0.14)
+	bm.material = lmat; leaf.mesh = bm; leaf.position = Vector3(0.02, 0.12, 0.0)
+	leaf.rotation_degrees = Vector3(0.0, 25.0, 18.0)
+	root.add_child(leaf)
+	return root
 
 func _build_fallback_kodali() -> Node3D:
 	var root := Node3D.new()
@@ -336,24 +1294,22 @@ func _build_fallback_bucket() -> Node3D:
 
 func _equip_tool(t: ToolType) -> void:
 	current_tool = t
+	var has_picked_clone: bool = (_picked_visual_clone != null and is_instance_valid(_picked_visual_clone))
 	if kodali_visual:
-		kodali_visual.visible = (t == ToolType.KODALI)
+		kodali_visual.visible = (t == ToolType.KODALI and not has_picked_clone)
 	if seed_hand_holder:
 		seed_hand_holder.visible = (t == ToolType.SEED and equipped_seed_id != "")
+	if food_hand_holder:
+		food_hand_holder.visible = (t == ToolType.FOOD and equipped_food_id != "")
 	if bucket_visual:
-		bucket_visual.visible = (t == ToolType.BUCKET)
+		bucket_visual.visible = (t == ToolType.BUCKET and not has_picked_clone)
 
-	for i in range(tool_buttons.size()):
-		var is_sel := (i == int(t))
-		var sb := StyleBoxFlat.new()
-		sb.bg_color = Color(0.95, 0.56, 0.12, 0.95) if is_sel else Color(0.14, 0.17, 0.22, 0.85)
-		sb.border_color = Color.WHITE if is_sel else Color(1, 1, 1, 0.35)
-		sb.set_border_width_all(3 if is_sel else 2)
-		sb.set_corner_radius_all(12)
-		tool_buttons[i].add_theme_stylebox_override("normal", sb)
-		tool_buttons[i].add_theme_stylebox_override("hover", sb)
+	if drop_tool_btn:
+		drop_tool_btn.visible = (t == ToolType.KODALI or t == ToolType.BUCKET)
+	if eat_btn:
+		eat_btn.visible = (t == ToolType.FOOD and equipped_food_id != "")
 
-	_update_hotbar_labels()
+	_update_held_tool_hud()
 	active_tool_changed.emit(get_active_tool_id())
 
 func get_active_tool_id() -> String:
@@ -362,76 +1318,151 @@ func get_active_tool_id() -> String:
 		ToolType.KODALI: return "kodali"
 		ToolType.SEED:   return "seed"
 		ToolType.BUCKET: return "bucket"
+		ToolType.FOOD:   return "food"
 	return "empty"
 
 func get_selected_seed_id() -> String:
 	return equipped_seed_id
 
-func _update_hotbar_labels() -> void:
-	if tool_buttons.size() < 4:
-		return
-
-	if equipped_seed_id != "" and has_item(equipped_seed_id, 1):
-		var s_name: String = bag_items[equipped_seed_id]["name"]
-		var s_cnt: int = int(bag_items[equipped_seed_id]["count"])
-		tool_buttons[2].text = "%s\n(%d)" % [s_name.to_upper(), s_cnt]
-	else:
-		equipped_seed_id = ""
-		tool_buttons[2].text = "NO SEED\n(Open Bag)"
-		if seed_hand_holder:
-			seed_hand_holder.visible = false
-
-	tool_buttons[3].text = "BUCKET\n(%d/%d)" % [bucket_water_charges, max_bucket_water]
+func _update_held_tool_hud() -> void:
+	match current_tool:
+		ToolType.EMPTY:
+			if held_tool_label: held_tool_label.text = "HAND: Khali"
+			if hand_under_tool_btn:
+				var has_stowed_tool: bool = bag_items.has("tool_kodali") or bag_items.has("tool_bucket")
+				hand_under_tool_btn.text = "🎒 TOOL LEIN" if has_stowed_tool else "🧰 SLOT: KHALI"
+		ToolType.KODALI:
+			var k_name: String = held_tool_data.tool_name if held_tool_data != null else (kodali_data.tool_name if kodali_data != null else "Kodali")
+			if held_tool_label: held_tool_label.text = "TOOL: %s (Lv.%d)" % [k_name, kodali_level]
+			if hand_under_tool_btn: hand_under_tool_btn.text = "📥 %s (BAG)" % k_name
+		ToolType.BUCKET:
+			var b_name: String = held_tool_data.tool_name if held_tool_data != null else (bucket_data.tool_name if bucket_data != null else "Bucket")
+			if held_tool_label: held_tool_label.text = "TOOL: %s (%d/%d)" % [b_name, bucket_water_charges, max_bucket_water]
+			if hand_under_tool_btn: hand_under_tool_btn.text = "📥 %s (%d/%d)" % [b_name, bucket_water_charges, max_bucket_water]
+		ToolType.SEED:
+			if equipped_seed_id != "" and has_item(equipped_seed_id, 1):
+				if held_tool_label: held_tool_label.text = "SEED: %s (x%d)" % [bag_items[equipped_seed_id]["name"], int(bag_items[equipped_seed_id]["count"])]
+				if hand_under_tool_btn: hand_under_tool_btn.text = "📥 SEED RAKHEIN"
+			else:
+				equipped_seed_id = ""
+				_equip_tool(ToolType.EMPTY)
+		ToolType.FOOD:
+			if equipped_food_id != "" and has_item(equipped_food_id, 1):
+				if held_tool_label: held_tool_label.text = "FOOD: %s (x%d)" % [bag_items[equipped_food_id]["name"], int(bag_items[equipped_food_id]["count"])]
+				if hand_under_tool_btn: hand_under_tool_btn.text = "📥 FOOD RAKHEIN"
+			else:
+				equipped_food_id = ""
+				_equip_tool(ToolType.EMPTY)
 
 func play_tool_swing() -> void:
-	if current_tool != ToolType.EMPTY:
+	if current_tool != ToolType.EMPTY and current_tool != ToolType.FOOD:
 		tool_swing_timer = 0.32
+		_play_sfx("tool", 0.08)
 
 # ==========================================================
-# 4. RIVER WATER REFILL CHECK
+# 8. RIVER WATER REFILL, BUYER PICKUP & WORK ENERGY CHECK
 # ==========================================================
 func _is_near_river() -> bool:
-	var rx := global_position.x
-	var river_z := -44.0 + sin(rx * 0.04) * 7.5 - (rx * 0.08)
-	var dist_to_river := absf(global_position.z - river_z)
-	return (absf(rx) <= 74.0 and dist_to_river <= 6.2) or global_position.y < 0.05
+	var rx: float = global_position.x
+	var river_z: float = -44.0 + sin(rx * 0.04) * 7.5 - (rx * 0.08)
+	var dist_to_river: float = absf(global_position.z - river_z)
+	var inside_river_channel: bool = (absf(rx) <= 73.0 and dist_to_river <= 5.6 and global_position.y <= 0.35)
+	return inside_river_channel or global_position.y < -0.12
 
 func _on_hand_button_pressed() -> void:
 	play_tool_swing()
-	if current_tool == ToolType.BUCKET and _is_near_river():
-		bucket_water_charges = max_bucket_water
-		_update_hotbar_labels()
-		save_player_data()
-		show_notification("Nadi se Balti paani se bhar gayi! (%d/%d)" % [bucket_water_charges, max_bucket_water])
+
+	# 1. Buyer Pickup ke Area3D ke andar hai to seedha pickup mein crop load karo!
+	var pickup := get_tree().get_first_node_in_group("buyer_pickup")
+	if pickup and pickup.get("is_player_inside_area") == true:
+		pickup.interact(self)
 		return
+	if nearby_interactable != null and is_instance_valid(nearby_interactable) and nearby_interactable.has_method("interact"):
+		nearby_interactable.interact(self)
+		return
+
+	# 2. River par paani bharna ya peena
+	if _is_near_river():
+		if current_tool == ToolType.BUCKET:
+			var fill_stm: float = bucket_data.get_stamina_cost_for_level(bucket_level) if bucket_data != null else 6.0
+			if not consume_work_energy(fill_stm, 0.5, 0.0):
+				return
+			bucket_water_charges = max_bucket_water
+			_play_sfx("water", 0.04)
+			_update_held_tool_hud()
+			save_player_data()
+			show_notification("Nadi se Balti paani se bhar gayi! (%d/%d)" % [bucket_water_charges, max_bucket_water])
+			return
+		elif current_tool == ToolType.EMPTY:
+			drink_river_water()
+			return
+
+	# 3. Kheti tools stamina & energy check
+	if current_tool == ToolType.KODALI:
+		var kodali_stm: float = kodali_data.get_stamina_cost_for_level(kodali_level) if kodali_data != null else maxf(4.0, 12.0 - kodali_level * 2.0)
+		var h_cost: float = kodali_data.base_hunger_cost if kodali_data != null else 1.5
+		var w_cost: float = kodali_data.base_water_cost if kodali_data != null else 2.0
+		if not consume_work_energy(kodali_stm, h_cost, w_cost):
+			return
+	elif current_tool == ToolType.BUCKET:
+		var water_stm: float = bucket_data.get_stamina_cost_for_level(bucket_level) if bucket_data != null else 6.0
+		var h_cost: float = bucket_data.base_hunger_cost if bucket_data != null else 0.8
+		var w_cost: float = bucket_data.base_water_cost if bucket_data != null else 1.0
+		if not consume_work_energy(water_stm, h_cost, w_cost):
+			return
+	elif current_tool == ToolType.SEED:
+		if not consume_work_energy(4.0, 0.5, 0.8):
+			return
+
 	interact_pressed.emit()
 
 func use_bucket_water() -> bool:
 	if bucket_water_charges <= 0:
 		return false
 	bucket_water_charges -= 1
-	_update_hotbar_labels()
+	_play_sfx("water", 0.06)
+	_update_held_tool_hud()
 	save_player_data()
 	return true
 
 # ==========================================================
-# 5. BAG INVENTORY & SEED EQUIP SYSTEM
+# 9. AUTOMATIC ITEM STORAGE & UPGRADED BAG INVENTORY UI
 # ==========================================================
 func add_item(item_id: String, display_name: String, amount: int = 1, badge_color: Color = Color(0.24, 0.72, 0.24), is_seed: bool = false) -> void:
 	if amount <= 0:
 		return
-	var detect_seed := is_seed or item_id.ends_with("_seed")
+	_auto_discover_world_resources()
+	var linked_crop := _get_crop_by_seed_id(item_id)
+	if linked_crop == null:
+		linked_crop = _get_crop_by_harvest_id(item_id)
+
+	var detect_seed: bool = is_seed or item_id.ends_with("_seed") or item_id.begins_with("seed_") or (linked_crop != null and item_id == linked_crop.seed_item_id)
+	var prices: Dictionary = get_item_market_prices(item_id)
+
+	var final_name: String = display_name if display_name != "" else str(prices["name"])
+	var final_color: Color = linked_crop.harvest_badge_color if linked_crop != null else (prices["color"] if prices.has("color") else badge_color)
+
+	if not bag_items.has(item_id) and bag_items.size() >= max_bag_slots:
+		show_notification("Storage Full (%d/%d)! Phone se Upgrade karein." % [bag_items.size(), max_bag_slots])
+		return
+
 	if bag_items.has(item_id):
-		bag_items[item_id]["count"] += amount
+		bag_items[item_id]["count"] = int(bag_items[item_id]["count"]) + amount
+		bag_items[item_id]["buy_price"] = prices["buy_price"]
+		bag_items[item_id]["sell_price"] = prices["sell_price"]
 	else:
 		bag_items[item_id] = {
-			"name": display_name,
+			"name": final_name,
 			"count": amount,
-			"color": badge_color,
-			"is_seed": detect_seed
+			"color": final_color,
+			"is_seed": detect_seed,
+			"is_tool": false,
+			"buy_price": prices["buy_price"],
+			"sell_price": prices["sell_price"]
 		}
-	_refresh_bag_ui()
-	_update_hotbar_labels()
+	_update_held_tool_hud()
+	if bag_panel and bag_panel.visible:
+		_refresh_bag_ui()
 	save_player_data()
 	inventory_changed.emit()
 
@@ -444,92 +1475,235 @@ func get_item_count(item_id: String) -> int:
 func consume_item(item_id: String, amount: int = 1) -> bool:
 	if not has_item(item_id, amount):
 		return false
-	bag_items[item_id]["count"] -= amount
-	if bag_items[item_id]["count"] <= 0:
+	bag_items[item_id]["count"] = int(bag_items[item_id]["count"]) - amount
+	if int(bag_items[item_id]["count"]) <= 0:
 		bag_items.erase(item_id)
-		if selected_bag_item_id == item_id:
-			selected_bag_item_id = ""
 		if equipped_seed_id == item_id:
 			equipped_seed_id = ""
 			_update_seed_hand_visual()
-	_refresh_bag_ui()
-	_update_hotbar_labels()
+			if current_tool == ToolType.SEED:
+				_equip_tool(ToolType.EMPTY)
+		if equipped_food_id == item_id:
+			equipped_food_id = ""
+			_update_food_hand_visual()
+			if current_tool == ToolType.FOOD:
+				_equip_tool(ToolType.EMPTY)
+	_update_held_tool_hud()
+	if bag_panel and bag_panel.visible:
+		_refresh_bag_ui()
 	save_player_data()
 	inventory_changed.emit()
 	return true
+
+func _toggle_bag_panel() -> void:
+	if bag_panel == null:
+		return
+	bag_panel.visible = not bag_panel.visible
+	if bag_panel.visible:
+		_auto_discover_world_resources()
+		_enrich_existing_bag_prices()
+		_refresh_bag_ui()
+
+func _set_bag_filter(filter_key: String) -> void:
+	current_bag_filter = filter_key
+	_refresh_bag_ui()
+
+func _refresh_bag_ui() -> void:
+	if bag_list_vbox == null:
+		return
+	if bag_cap_lbl:
+		bag_cap_lbl.text = "Slots: %d / %d  |  ₹%d" % [bag_items.size(), max_bag_slots, money]
+
+	# Tab highlight update
+	for f_key in bag_tab_buttons.keys():
+		var btn: Button = bag_tab_buttons[f_key]
+		var sb := StyleBoxFlat.new()
+		sb.bg_color = Color(0.24, 0.62, 0.32, 1.0) if f_key == current_bag_filter else Color(0.16, 0.20, 0.26, 0.95)
+		sb.set_corner_radius_all(8)
+		btn.add_theme_stylebox_override("normal", sb)
+		btn.add_theme_stylebox_override("hover", sb)
+
+	for child in bag_list_vbox.get_children():
+		child.queue_free()
+
+	var shown_count: int = 0
+	for item_id in bag_items.keys():
+		var entry: Dictionary = bag_items[item_id]
+		var is_tool_item: bool = bool(entry.get("is_tool", false))
+		var is_seed_item: bool = bool(entry.get("is_seed", false))
+
+		if current_bag_filter == "tool" and not is_tool_item:
+			continue
+		if current_bag_filter == "seed" and not is_seed_item:
+			continue
+		if current_bag_filter == "harvest" and (is_seed_item or is_tool_item):
+			continue
+
+		shown_count += 1
+		var iid: String = str(item_id)
+		var item_col: Color = entry.get("color", Color(0.35, 0.78, 0.35))
+
+		var card := PanelContainer.new()
+		var cs := StyleBoxFlat.new()
+		if is_tool_item:
+			cs.bg_color = Color(0.15, 0.20, 0.28, 1.0)
+			cs.border_color = Color(0.36, 0.68, 0.96, 0.65)
+		elif is_seed_item:
+			cs.bg_color = Color(0.14, 0.23, 0.17, 1.0)
+			cs.border_color = Color(0.32, 0.82, 0.44, 0.65)
+		else:
+			cs.bg_color = Color(0.24, 0.19, 0.14, 1.0)
+			cs.border_color = Color(0.95, 0.66, 0.22, 0.65)
+		cs.set_border_width_all(1)
+		cs.set_corner_radius_all(12)
+		cs.set_content_margin_all(10)
+		card.add_theme_stylebox_override("panel", cs)
+		bag_list_vbox.add_child(card)
+
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 10)
+		card.add_child(row)
+
+		# Color Badge Icon Box
+		var icon_box := PanelContainer.new()
+		icon_box.custom_minimum_size = Vector2(42, 42)
+		var ib_style := StyleBoxFlat.new()
+		ib_style.bg_color = item_col
+		ib_style.set_corner_radius_all(10)
+		icon_box.add_theme_stylebox_override("panel", ib_style)
+		row.add_child(icon_box)
+
+		var icon_lbl := Label.new()
+		icon_lbl.text = "🛠" if is_tool_item else ("🌱" if is_seed_item else "🌾")
+		icon_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		icon_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		icon_lbl.add_theme_font_size_override("font_size", 18)
+		icon_box.add_child(icon_lbl)
+
+		# Name + Automatic Price / Stats Subtext
+		var info_vbox := VBoxContainer.new()
+		info_vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		info_vbox.add_theme_constant_override("separation", 2)
+		row.add_child(info_vbox)
+
+		var name_lbl := Label.new()
+		if is_tool_item:
+			name_lbl.text = "%s" % str(entry["name"])
+		else:
+			name_lbl.text = "%s  (x%d)" % [str(entry["name"]), int(entry["count"])]
+		name_lbl.add_theme_font_size_override("font_size", 14)
+		name_lbl.add_theme_color_override("font_color", Color.WHITE)
+		info_vbox.add_child(name_lbl)
+
+		var sub_lbl := Label.new()
+		if is_tool_item:
+			var is_held_now: bool = (iid == "tool_kodali" and current_tool == ToolType.KODALI) or (iid == "tool_bucket" and current_tool == ToolType.BUCKET)
+			sub_lbl.text = "Status: Haath Mein Hai" if is_held_now else "Status: Bag Mein Surakshit"
+			sub_lbl.add_theme_color_override("font_color", Color(0.65, 0.86, 1.0))
+		elif is_seed_item:
+			var bp: int = int(entry.get("buy_price", 120))
+			sub_lbl.text = "Seed Buy: ₹%d | Khet mein bone ke liye" % bp
+			sub_lbl.add_theme_color_override("font_color", Color(0.62, 0.96, 0.68))
+		else:
+			var bp2: int = int(entry.get("buy_price", 120))
+			var sp2: int = int(entry.get("sell_price", bp2 + 3))
+			sub_lbl.text = "Dukaan: ₹%d | Pickup: ₹%d (+₹2)" % [sp2, bp2 + 2]
+			sub_lbl.add_theme_color_override("font_color", Color(1.0, 0.86, 0.48))
+		sub_lbl.add_theme_font_size_override("font_size", 11)
+		info_vbox.add_child(sub_lbl)
+
+		# Action Buttons
+		if is_tool_item:
+			var is_held_now: bool = (iid == "tool_kodali" and current_tool == ToolType.KODALI) or (iid == "tool_bucket" and current_tool == ToolType.BUCKET)
+			var t_btn := Button.new()
+			t_btn.text = "HAND EMPTY" if is_held_now else "HAATH MEIN"
+			t_btn.custom_minimum_size = Vector2(96, 36)
+			t_btn.focus_mode = Control.FOCUS_NONE
+			var tsb := StyleBoxFlat.new()
+			tsb.bg_color = Color(0.82, 0.52, 0.14) if is_held_now else Color(0.20, 0.56, 0.88)
+			tsb.set_corner_radius_all(8)
+			t_btn.add_theme_stylebox_override("normal", tsb)
+			t_btn.pressed.connect(func():
+				if is_held_now:
+					stow_held_tool_to_bag(false)
+				else:
+					_equip_tool_from_bag(iid)
+					bag_panel.visible = false
+			)
+			row.add_child(t_btn)
+
+			var drp_btn := Button.new()
+			drp_btn.text = "DROP"
+			drp_btn.custom_minimum_size = Vector2(62, 36)
+			drp_btn.focus_mode = Control.FOCUS_NONE
+			var dsb := StyleBoxFlat.new(); dsb.bg_color = Color(0.82, 0.24, 0.22); dsb.set_corner_radius_all(8)
+			drp_btn.add_theme_stylebox_override("normal", dsb)
+			drp_btn.pressed.connect(func():
+				drop_physical_tool(iid)
+			)
+			row.add_child(drp_btn)
+		elif is_seed_item:
+			var is_eq: bool = (current_tool == ToolType.SEED and equipped_seed_id == iid)
+			var eq_btn := Button.new()
+			eq_btn.text = "RAKHEIN" if is_eq else "EQUIP"
+			eq_btn.custom_minimum_size = Vector2(82, 36)
+			eq_btn.focus_mode = Control.FOCUS_NONE
+			var ssb := StyleBoxFlat.new()
+			ssb.bg_color = Color(0.76, 0.48, 0.14) if is_eq else Color(0.22, 0.68, 0.28)
+			ssb.set_corner_radius_all(8)
+			eq_btn.add_theme_stylebox_override("normal", ssb)
+			eq_btn.pressed.connect(func():
+				if is_eq:
+					stow_held_tool_to_bag(false)
+				else:
+					equip_seed_from_phone(iid)
+					bag_panel.visible = false
+			)
+			row.add_child(eq_btn)
+		else:
+			var hold_btn := Button.new()
+			hold_btn.text = "HAATH MEIN"
+			hold_btn.custom_minimum_size = Vector2(92, 36)
+			hold_btn.focus_mode = Control.FOCUS_NONE
+			var hsb := StyleBoxFlat.new(); hsb.bg_color = Color(0.24, 0.56, 0.78); hsb.set_corner_radius_all(8)
+			hold_btn.add_theme_stylebox_override("normal", hsb)
+			hold_btn.pressed.connect(func():
+				hold_harvest_item_in_hand(iid)
+			)
+			row.add_child(hold_btn)
+
+			var eat_now_btn := Button.new()
+			eat_now_btn.text = "KHAYEIN"
+			eat_now_btn.custom_minimum_size = Vector2(76, 36)
+			eat_now_btn.focus_mode = Control.FOCUS_NONE
+			var esb := StyleBoxFlat.new(); esb.bg_color = Color(0.86, 0.44, 0.14); esb.set_corner_radius_all(8)
+			eat_now_btn.add_theme_stylebox_override("normal", esb)
+			eat_now_btn.pressed.connect(func():
+				eat_harvested_crop(iid)
+			)
+			row.add_child(eat_now_btn)
+
+	if shown_count == 0:
+		var empty_lbl := Label.new()
+		empty_lbl.text = "Is category mein abhi koi item nahi hai!"
+		empty_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		empty_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		empty_lbl.add_theme_font_size_override("font_size", 14)
+		empty_lbl.add_theme_color_override("font_color", Color(0.75, 0.80, 0.85))
+		bag_list_vbox.add_child(empty_lbl)
 
 func show_notification(msg: String, duration: float = 2.6) -> void:
 	if toast_label:
 		toast_label.text = msg
 		toast_label.visible = true
 		toast_timer = duration
-
-func _on_bag_slot_clicked(slot_idx: int) -> void:
-	var keys := bag_items.keys()
-	if slot_idx >= keys.size():
-		selected_bag_item_id = ""
-	else:
-		selected_bag_item_id = keys[slot_idx]
-	_refresh_bag_ui()
-
-func _on_equip_seed_button_pressed() -> void:
-	if selected_bag_item_id == "" or not bag_items.has(selected_bag_item_id):
-		show_notification("Pehle Bag mein kisi Seed par tap karein!")
-		return
-	var item: Dictionary = bag_items[selected_bag_item_id]
-	if not bool(item["is_seed"]):
-		show_notification("Sirf Seeds ko hi Hotbar mein Equip kar sakte hain!")
-		return
-	equipped_seed_id = selected_bag_item_id
-	_update_seed_hand_visual()
-	_equip_tool(ToolType.SEED)
-	save_player_data()
-	bag_panel.visible = false
-	bag_toggled.emit(false)
-	show_notification("%s Hotbar mein Equip ho gaya!" % item["name"])
-
-func _refresh_bag_ui() -> void:
-	var keys := bag_items.keys()
-	for i in range(bag_slot_buttons.size()):
-		var slot_btn := bag_slot_buttons[i]
-		var title_lbl := slot_btn.get_node("VBox/ItemName") as Label
-		var count_lbl := slot_btn.get_node("VBox/ItemCount") as Label
-		var badge := slot_btn.get_node("VBox/ColorBadge") as Panel
-
-		var is_selected = (i < keys.size() and keys[i] == selected_bag_item_id)
-		var slot_style := StyleBoxFlat.new()
-		slot_style.bg_color = Color(0.28, 0.18, 0.08, 0.95) if is_selected else Color(0.15, 0.09, 0.04, 0.90)
-		slot_style.border_color = Color(1.0, 0.88, 0.22, 1.0) if is_selected else Color(0.55, 0.36, 0.16, 1.0)
-		slot_style.set_border_width_all(3 if is_selected else 2)
-		slot_style.set_corner_radius_all(12)
-		slot_btn.add_theme_stylebox_override("normal", slot_style)
-		slot_btn.add_theme_stylebox_override("hover", slot_style)
-		slot_btn.add_theme_stylebox_override("pressed", slot_style)
-
-		if i < keys.size():
-			var item: Dictionary = bag_items[keys[i]]
-			title_lbl.text = item["name"]
-			count_lbl.text = "x%d" % int(item["count"])
-			badge.visible = true
-			var b_style := badge.get_theme_stylebox("panel") as StyleBoxFlat
-			if b_style:
-				b_style.bg_color = item["color"]
+		if "Bank" in msg or "₹" in msg:
+			_play_sfx("bank", 0.02)
 		else:
-			title_lbl.text = ""
-			count_lbl.text = ""
-			badge.visible = false
-
-	if equip_seed_btn:
-		var can_equip := (
-			selected_bag_item_id != ""
-			and bag_items.has(selected_bag_item_id)
-			and bool(bag_items[selected_bag_item_id]["is_seed"])
-		)
-		equip_seed_btn.disabled = not can_equip
-		equip_seed_btn.text = ("EQUIP %s TO HOTBAR" % bag_items[selected_bag_item_id]["name"].to_upper()) if can_equip else "SELECT A SEED TO EQUIP"
+			_play_sfx("notify", 0.05)
 
 # ==========================================================
-# 6. CAMERA, MOVEMENT & HUD
+# 10. CAMERA, MOVEMENT & FOOTSTEP AUDIO
 # ==========================================================
 func _configure_expand_mode() -> void:
 	var root_win := get_tree().root
@@ -541,15 +1715,15 @@ func _on_viewport_resized() -> void:
 	if hud_margin == null:
 		return
 	var vp_size := get_viewport().get_visible_rect().size
-	var pad_x := clampi(int(vp_size.x * 0.03), 24, 56)
-	var pad_y := clampi(int(vp_size.y * 0.035), 20, 44)
+	var pad_x: int = clampi(int(vp_size.x * 0.03), 24, 56)
+	var pad_y: int = clampi(int(vp_size.y * 0.035), 20, 44)
 	hud_margin.add_theme_constant_override("margin_left", pad_x)
 	hud_margin.add_theme_constant_override("margin_right", pad_x)
 	hud_margin.add_theme_constant_override("margin_top", pad_y)
 	hud_margin.add_theme_constant_override("margin_bottom", pad_y)
 
 func _setup_fps_camera() -> void:
-	fps_camera = get_node_or_null("Camera3D")
+	fps_camera = get_node_or_null("Camera3D") as Camera3D
 	if fps_camera == null:
 		for child in get_children():
 			if child is Camera3D:
@@ -571,12 +1745,13 @@ func _adjust_player_scale() -> void:
 			if hide_player_mesh_in_fps:
 				child.visible = false
 		elif child is CollisionShape3D and child.shape is CapsuleShape3D:
-			child.shape.height = player_height
-			child.shape.radius = player_radius
+			var cap := child.shape as CapsuleShape3D
+			cap.height = player_height
+			cap.radius = player_radius
 			child.position.y = player_height * 0.5
 
 func _unhandled_input(event: InputEvent) -> void:
-	if (bag_panel and bag_panel.visible) or (phone_frame and phone_frame.visible):
+	if (phone_frame and phone_frame.visible) or (bag_panel and bag_panel.visible):
 		look_touch_index = -1
 		return
 	if event is InputEventScreenTouch:
@@ -605,32 +1780,51 @@ func _process(delta: float) -> void:
 		clock_label.text = day_night_ref.get_formatted_time()
 
 	if hand_holder:
-		if tool_swing_timer > 0.0:
+		if eat_anim_timer > 0.0:
+			eat_anim_timer -= delta
+			var phase: float = sin((1.0 - (eat_anim_timer / 0.45)) * PI)
+			hand_holder.position.x = lerpf(0.32, 0.04, phase)
+			hand_holder.position.y = lerpf(-0.30, -0.08, phase)
+			hand_holder.position.z = lerpf(-0.48, -0.24, phase)
+		elif tool_swing_timer > 0.0:
 			tool_swing_timer -= delta
-			var swing_phase := sin((1.0 - (tool_swing_timer / 0.32)) * PI)
+			var swing_phase: float = sin((1.0 - (tool_swing_timer / 0.32)) * PI)
 			hand_holder.rotation.x = -swing_phase * 0.95
 			hand_holder.position.z = -0.48 - swing_phase * 0.14
 		else:
 			hand_holder.rotation.x = lerpf(hand_holder.rotation.x, 0.0, delta * 14.0)
-			hand_holder.position.z = lerpf(hand_holder.position.z, -0.48, delta * 14.0)
+			hand_holder.position = hand_holder.position.lerp(Vector3(0.32, -0.30, -0.48), delta * 14.0)
 
 func _physics_process(delta: float) -> void:
-	var on_floor_now := is_on_floor()
+	var on_floor_now: bool = is_on_floor()
 	if not on_floor_now:
 		velocity += get_gravity() * delta
 
 	if (jump_queued or Input.is_action_just_pressed("ui_accept")) and on_floor_now:
-		velocity.y = jump_velocity
-		land_offset = 0.08
+		if stamina >= 8.0:
+			velocity.y = jump_velocity
+			land_offset = 0.08
+			stamina = maxf(0.0, stamina - 8.0)
+			_play_sfx("jump", 0.04)
+		else:
+			_play_sfx("stamina", 0.04)
+			show_notification("Jump ke liye Stamina kam hai!", 1.5)
 	jump_queued = false
 
-	var input_dir := joy_vector
+	var input_dir: Vector2 = joy_vector
 	if input_dir.length() < 0.05:
 		input_dir = Input.get_vector("ui_left", "ui_right", "ui_up", "ui_down")
 
-	var sprinting := (is_running or Input.is_key_pressed(KEY_SHIFT)) and input_dir.length() > 0.1
-	var current_speed := run_speed if sprinting else walk_speed
-	var direction := (transform.basis * Vector3(input_dir.x, 0.0, input_dir.y)).normalized()
+	var is_moving: bool = input_dir.length() > 0.1
+	var can_sprint: bool = (stamina > 2.0 and hunger > 10.0 and water > 10.0)
+	var sprinting: bool = (is_running or Input.is_key_pressed(KEY_SHIFT)) and is_moving and can_sprint
+
+	var fatigue_mult: float = 1.0
+	if stamina < 15.0 or hunger < 15.0 or water < 15.0:
+		fatigue_mult = 0.68
+
+	var current_speed: float = (run_speed if sprinting else walk_speed) * fatigue_mult
+	var direction: Vector3 = (transform.basis * Vector3(input_dir.x, 0.0, input_dir.y)).normalized()
 
 	if direction.length() > 0.05:
 		velocity.x = direction.x * current_speed
@@ -639,8 +1833,8 @@ func _physics_process(delta: float) -> void:
 		velocity.x = move_toward(velocity.x, 0.0, current_speed)
 		velocity.z = move_toward(velocity.z, 0.0, current_speed)
 
-	if on_floor_now and direction.length() > 0.1:
-		var motion := direction * current_speed * delta
+	if on_floor_now and is_moving:
+		var motion: Vector3 = direction * current_speed * delta
 		if not test_move(global_transform, Vector3(0.0, max_step_height, 0.0)):
 			var stepped_tf := global_transform.translated(Vector3(0.0, max_step_height, 0.0))
 			if test_move(global_transform, motion) and not test_move(stepped_tf, motion):
@@ -651,7 +1845,22 @@ func _physics_process(delta: float) -> void:
 
 	if is_on_floor() and not was_on_floor and prev_y_velocity < -2.0:
 		land_offset = clampf(prev_y_velocity * 0.025, -0.22, -0.05)
+		_play_sfx("land", 0.05)
 	was_on_floor = is_on_floor()
+
+	if is_on_floor() and is_moving:
+		step_audio_timer -= delta
+		if step_audio_timer <= 0.0:
+			if sprinting:
+				_play_sfx("run", 0.06)
+				step_audio_timer = 0.31
+			else:
+				_play_sfx("walk", 0.06)
+				step_audio_timer = 0.48
+	else:
+		step_audio_timer = 0.08
+
+	_process_survival_stats(delta, is_moving, sprinting)
 
 	if enable_camera_animations and fps_camera:
 		_update_camera_animations(delta, direction.length(), sprinting)
@@ -659,12 +1868,12 @@ func _physics_process(delta: float) -> void:
 func _update_camera_animations(delta: float, move_amount: float, sprinting: bool) -> void:
 	land_offset = lerpf(land_offset, 0.0, delta * 12.0)
 	var target_pos := Vector3(0.0, eye_height + land_offset, 0.0)
-	var target_roll := 0.0
-	var target_fov := sprint_fov if sprinting else base_fov
+	var target_roll: float = 0.0
+	var target_fov: float = sprint_fov if sprinting else base_fov
 
 	if is_on_floor() and move_amount > 0.1:
-		var freq := 15.0 if sprinting else 10.5
-		var amp := 0.085 if sprinting else 0.045
+		var freq: float = 15.0 if sprinting else 10.5
+		var amp: float = 0.085 if sprinting else 0.045
 		bob_timer += delta * freq
 		target_pos.y += sin(bob_timer * 2.0) * amp
 		target_pos.x += cos(bob_timer) * (amp * 0.65)
@@ -676,6 +1885,9 @@ func _update_camera_animations(delta: float, move_amount: float, sprinting: bool
 	fps_camera.rotation.z = lerpf(fps_camera.rotation.z, target_roll, delta * 10.0)
 	fps_camera.fov = lerpf(fps_camera.fov, target_fov, delta * 8.0)
 
+# ==========================================================
+# 11. CLEAN MULTI-TOUCH HUD + TOOL SLOT UNDER HAND + TABBED BAG
+# ==========================================================
 func _build_responsive_mobile_hud() -> void:
 	hud_layer = CanvasLayer.new()
 	hud_layer.name = "MobileHUD"
@@ -693,12 +1905,19 @@ func _build_responsive_mobile_hud() -> void:
 	root_ui.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hud_margin.add_child(root_ui)
 
+	var top_left_vbox := VBoxContainer.new()
+	top_left_vbox.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	top_left_vbox.add_theme_constant_override("separation", 8)
+	top_left_vbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root_ui.add_child(top_left_vbox)
+
 	var top_left_row := HBoxContainer.new()
-	top_left_row.set_anchors_preset(Control.PRESET_TOP_LEFT)
 	top_left_row.add_theme_constant_override("separation", 10)
-	root_ui.add_child(top_left_row)
+	top_left_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	top_left_vbox.add_child(top_left_row)
 
 	var clock_panel := PanelContainer.new()
+	clock_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var c_style := StyleBoxFlat.new()
 	c_style.bg_color = Color(0.10, 0.13, 0.18, 0.85)
 	c_style.border_color = Color(0.95, 0.62, 0.14, 0.9)
@@ -708,11 +1927,13 @@ func _build_responsive_mobile_hud() -> void:
 
 	clock_label = Label.new()
 	clock_label.text = "DAY 1 | 07:00 AM"
+	clock_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	clock_label.add_theme_font_size_override("font_size", 15)
 	clock_label.add_theme_color_override("font_color", Color(1.0, 0.92, 0.45))
 	clock_panel.add_child(clock_label)
 
 	var money_panel := PanelContainer.new()
+	money_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var m_style := StyleBoxFlat.new()
 	m_style.bg_color = Color(0.08, 0.24, 0.12, 0.90)
 	m_style.border_color = Color(0.28, 0.85, 0.36, 0.95)
@@ -722,9 +1943,107 @@ func _build_responsive_mobile_hud() -> void:
 
 	money_label = Label.new()
 	money_label.text = "₹ %d" % money
+	money_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	money_label.add_theme_font_size_override("font_size", 16)
 	money_label.add_theme_color_override("font_color", Color(0.45, 1.0, 0.55))
 	money_panel.add_child(money_label)
+
+	var stats_panel := PanelContainer.new()
+	stats_panel.custom_minimum_size = Vector2(226, 0)
+	stats_panel.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	stats_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var sp_style := StyleBoxFlat.new()
+	sp_style.bg_color = Color(0.08, 0.11, 0.15, 0.82)
+	sp_style.border_color = Color(1.0, 1.0, 1.0, 0.22)
+	sp_style.set_border_width_all(2)
+	sp_style.set_corner_radius_all(12)
+	sp_style.set_content_margin_all(8)
+	stats_panel.add_theme_stylebox_override("panel", sp_style)
+	top_left_vbox.add_child(stats_panel)
+
+	var stats_vbox := VBoxContainer.new()
+	stats_vbox.add_theme_constant_override("separation", 5)
+	stats_vbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	stats_panel.add_child(stats_vbox)
+
+	var hp_row := _create_stat_row("❤ HP", Color(0.92, 0.22, 0.24))
+	hp_bar = hp_row[0]; hp_val_lbl = hp_row[1]
+	stats_vbox.add_child(hp_row[2])
+
+	var stm_row := _create_stat_row("⚡ STM", Color(0.96, 0.72, 0.14))
+	stamina_bar = stm_row[0]; stamina_val_lbl = stm_row[1]
+	stats_vbox.add_child(stm_row[2])
+
+	var hng_row := _create_stat_row("🍗 HNG", Color(0.86, 0.44, 0.16))
+	hunger_bar = hng_row[0]; hunger_val_lbl = hng_row[1]
+	stats_vbox.add_child(hng_row[2])
+
+	var wtr_row := _create_stat_row("💧 WTR", Color(0.18, 0.68, 0.96))
+	water_bar = wtr_row[0]; water_val_lbl = wtr_row[1]
+	stats_vbox.add_child(wtr_row[2])
+
+	# Bottom Center Held Tool Status Pill + SEED Switch + EAT Button
+	var tool_pill := PanelContainer.new()
+	tool_pill.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	tool_pill.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	tool_pill.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	tool_pill.offset_bottom = -10.0
+	tool_pill.mouse_filter = Control.MOUSE_FILTER_PASS
+	var tp_style := StyleBoxFlat.new()
+	tp_style.bg_color = Color(0.10, 0.13, 0.18, 0.85)
+	tp_style.border_color = Color(1.0, 1.0, 1.0, 0.25)
+	tp_style.set_border_width_all(1)
+	tp_style.set_corner_radius_all(12)
+	tp_style.set_content_margin_all(8)
+	tool_pill.add_theme_stylebox_override("panel", tp_style)
+	root_ui.add_child(tool_pill)
+
+	var pill_hbox := HBoxContainer.new()
+	pill_hbox.add_theme_constant_override("separation", 8)
+	pill_hbox.mouse_filter = Control.MOUSE_FILTER_PASS
+	tool_pill.add_child(pill_hbox)
+
+	held_tool_label = Label.new()
+	held_tool_label.text = "HAND: Khali"
+	held_tool_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	held_tool_label.add_theme_font_size_override("font_size", 13)
+	held_tool_label.add_theme_color_override("font_color", Color(0.95, 0.95, 0.95))
+	pill_hbox.add_child(held_tool_label)
+
+	var seed_btn := Button.new()
+	seed_btn.text = "SEED"
+	seed_btn.custom_minimum_size = Vector2(64, 34)
+	seed_btn.focus_mode = Control.FOCUS_NONE
+	seed_btn.action_mode = BaseButton.ACTION_MODE_BUTTON_PRESS
+	seed_btn.mouse_filter = Control.MOUSE_FILTER_STOP
+	seed_btn.add_theme_font_size_override("font_size", 12)
+	var sb_style := StyleBoxFlat.new()
+	sb_style.bg_color = Color(0.20, 0.62, 0.24, 0.95)
+	sb_style.border_color = Color(1.0, 1.0, 1.0, 0.7)
+	sb_style.set_border_width_all(1)
+	sb_style.set_corner_radius_all(8)
+	seed_btn.add_theme_stylebox_override("normal", sb_style)
+	seed_btn.add_theme_stylebox_override("hover", sb_style)
+	seed_btn.pressed.connect(cycle_owned_seeds)
+	pill_hbox.add_child(seed_btn)
+
+	eat_btn = Button.new()
+	eat_btn.text = "🍗 EAT"
+	eat_btn.visible = false
+	eat_btn.custom_minimum_size = Vector2(74, 34)
+	eat_btn.focus_mode = Control.FOCUS_NONE
+	eat_btn.action_mode = BaseButton.ACTION_MODE_BUTTON_PRESS
+	eat_btn.mouse_filter = Control.MOUSE_FILTER_STOP
+	eat_btn.add_theme_font_size_override("font_size", 12)
+	var eat_sb := StyleBoxFlat.new()
+	eat_sb.bg_color = Color(0.88, 0.44, 0.12, 0.96)
+	eat_sb.border_color = Color(1.0, 1.0, 1.0, 0.8)
+	eat_sb.set_border_width_all(1)
+	eat_sb.set_corner_radius_all(8)
+	eat_btn.add_theme_stylebox_override("normal", eat_sb)
+	eat_btn.add_theme_stylebox_override("hover", eat_sb)
+	eat_btn.pressed.connect(eat_held_food)
+	pill_hbox.add_child(eat_btn)
 
 	var crosshair := Panel.new()
 	crosshair.set_anchors_preset(Control.PRESET_CENTER)
@@ -740,7 +2059,7 @@ func _build_responsive_mobile_hud() -> void:
 	toast_label.visible = false
 	toast_label.set_anchors_preset(Control.PRESET_CENTER_TOP)
 	toast_label.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	toast_label.offset_top = 54.0
+	toast_label.offset_top = 56.0
 	toast_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	toast_label.add_theme_font_size_override("font_size", 18)
 	toast_label.add_theme_color_override("font_color", Color(1.0, 0.92, 0.30))
@@ -748,32 +2067,6 @@ func _build_responsive_mobile_hud() -> void:
 	toast_label.add_theme_constant_override("outline_size", 6)
 	toast_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root_ui.add_child(toast_label)
-
-	var hotbar := HBoxContainer.new()
-	hotbar.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
-	hotbar.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	hotbar.grow_vertical = Control.GROW_DIRECTION_BEGIN
-	hotbar.offset_bottom = -8.0
-	hotbar.add_theme_constant_override("separation", 8)
-	root_ui.add_child(hotbar)
-
-	tool_buttons.clear()
-	var tool_names := ["EMPTY\n(Hands)", "KODALI\n(Till)", "NO SEED\n(Open Bag)", "BUCKET\n(0/5)"]
-	for idx in range(4):
-		var tbtn := Button.new()
-		tbtn.text = tool_names[idx]
-		tbtn.custom_minimum_size = Vector2(96, 60)
-		tbtn.focus_mode = Control.FOCUS_NONE
-		tbtn.add_theme_font_size_override("font_size", 11)
-		var idx_copy := idx
-		tbtn.pressed.connect(func():
-			if idx_copy == 2 and equipped_seed_id == "":
-				_toggle_bag()
-			else:
-				_equip_tool(idx_copy as ToolType)
-		)
-		hotbar.add_child(tbtn)
-		tool_buttons.append(tbtn)
 
 	joy_base = Control.new()
 	joy_base.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
@@ -792,145 +2085,201 @@ func _build_responsive_mobile_hud() -> void:
 
 	var action_cluster := Control.new()
 	action_cluster.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
-	action_cluster.offset_left = -220.0; action_cluster.offset_top = -220.0
+	action_cluster.offset_left = -245.0; action_cluster.offset_top = -265.0
 	action_cluster.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root_ui.add_child(action_cluster)
 
-	var btn_jump := _create_round_button("JUMP", Color(0.18, 0.62, 0.92, 0.85), Vector2(92, 92))
+	var btn_jump := _create_round_button("JUMP", Color(0.18, 0.62, 0.92, 0.85), Vector2(86, 86))
 	btn_jump.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
-	btn_jump.offset_left = -96.0; btn_jump.offset_top = -96.0
+	btn_jump.offset_left = -90.0; btn_jump.offset_top = -90.0
 	btn_jump.offset_right = -4.0; btn_jump.offset_bottom = -4.0
 	btn_jump.button_down.connect(func(): jump_queued = true)
 	action_cluster.add_child(btn_jump)
 
-	var btn_run := _create_round_button("RUN", Color(0.95, 0.52, 0.12, 0.85), Vector2(80, 80))
+	var btn_run := _create_round_button("RUN", Color(0.95, 0.52, 0.12, 0.85), Vector2(76, 76))
 	btn_run.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
-	btn_run.offset_left = -196.0; btn_run.offset_top = -84.0
-	btn_run.offset_right = -116.0; btn_run.offset_bottom = -4.0
+	btn_run.offset_left = -182.0; btn_run.offset_top = -80.0
+	btn_run.offset_right = -106.0; btn_run.offset_bottom = -4.0
 	btn_run.button_down.connect(func(): is_running = true)
 	btn_run.button_up.connect(func(): is_running = false)
 	action_cluster.add_child(btn_run)
 
-	var btn_interact := _create_round_button("HAND", Color(0.18, 0.72, 0.24, 0.88), Vector2(84, 84))
+	# HAND Button (Upar)
+	var btn_interact := _create_round_button("HAND", Color(0.18, 0.72, 0.24, 0.90), Vector2(82, 82))
 	btn_interact.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
-	btn_interact.offset_left = -92.0; btn_interact.offset_top = -198.0
-	btn_interact.offset_right = -8.0; btn_interact.offset_bottom = -114.0
-	btn_interact.pressed.connect(_on_hand_button_pressed)
+	btn_interact.offset_left = -88.0; btn_interact.offset_top = -236.0
+	btn_interact.offset_right = -6.0; btn_interact.offset_bottom = -154.0
+	btn_interact.button_down.connect(_on_hand_button_pressed)
 	action_cluster.add_child(btn_interact)
+
+	# HAND KE NICHE TOOL RAKHNE KA SLOT (Bag mein rakhne / Hand Empty karne ke liye)
+	hand_under_tool_btn = Button.new()
+	hand_under_tool_btn.name = "HandUnderToolSlot"
+	hand_under_tool_btn.text = "🧰 SLOT: KHALI"
+	hand_under_tool_btn.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+	hand_under_tool_btn.offset_left = -132.0; hand_under_tool_btn.offset_top = -146.0
+	hand_under_tool_btn.offset_right = -4.0; hand_under_tool_btn.offset_bottom = -104.0
+	hand_under_tool_btn.focus_mode = Control.FOCUS_NONE
+	hand_under_tool_btn.action_mode = BaseButton.ACTION_MODE_BUTTON_PRESS
+	hand_under_tool_btn.mouse_filter = Control.MOUSE_FILTER_STOP
+	hand_under_tool_btn.add_theme_font_size_override("font_size", 11)
+	var slot_sb := StyleBoxFlat.new()
+	slot_sb.bg_color = Color(0.14, 0.22, 0.32, 0.94)
+	slot_sb.border_color = Color(0.45, 0.82, 1.0, 0.90)
+	slot_sb.set_border_width_all(2)
+	slot_sb.set_corner_radius_all(12)
+	hand_under_tool_btn.add_theme_stylebox_override("normal", slot_sb)
+	hand_under_tool_btn.add_theme_stylebox_override("hover", slot_sb)
+	hand_under_tool_btn.pressed.connect(_on_hand_under_tool_slot_pressed)
+	action_cluster.add_child(hand_under_tool_btn)
+
+	# Zameen par DROP karne ka button
+	drop_tool_btn = _create_round_button("DROP", Color(0.85, 0.24, 0.22, 0.90), Vector2(68, 68))
+	drop_tool_btn.name = "DropToolBtn"
+	drop_tool_btn.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+	drop_tool_btn.offset_left = -176.0; drop_tool_btn.offset_top = -228.0
+	drop_tool_btn.offset_right = -108.0; drop_tool_btn.offset_bottom = -160.0
+	drop_tool_btn.visible = false
+	drop_tool_btn.button_down.connect(func(): drop_physical_tool(""))
+	action_cluster.add_child(drop_tool_btn)
 
 	var top_bar := HBoxContainer.new()
 	top_bar.set_anchors_preset(Control.PRESET_TOP_RIGHT)
 	top_bar.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-	top_bar.add_theme_constant_override("separation", 14)
+	top_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	top_bar.add_theme_constant_override("separation", 10)
 	root_ui.add_child(top_bar)
 
-	var btn_bag := _create_pill_button("BAG", Color(0.58, 0.34, 0.14, 0.92))
-	btn_bag.pressed.connect(_toggle_bag)
+	var btn_bag := _create_pill_button("🎒 BAG", Color(0.22, 0.48, 0.24, 0.92))
+	btn_bag.pressed.connect(_toggle_bag_panel)
 	top_bar.add_child(btn_bag)
 
-	var btn_phone := _create_pill_button("PHONE", Color(0.16, 0.20, 0.26, 0.92))
+	var btn_phone := _create_pill_button("📱 PHONE", Color(0.16, 0.20, 0.26, 0.92))
 	btn_phone.pressed.connect(_toggle_phone)
 	top_bar.add_child(btn_phone)
 
-	_build_bag_popup(root_ui)
+	_build_bag_frame(root_ui)
 	_build_phone_frame(root_ui)
 
-func _build_bag_popup(parent: Control) -> void:
-	var center_wrap := CenterContainer.new()
-	center_wrap.set_anchors_preset(Control.PRESET_FULL_RECT)
-	center_wrap.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	parent.add_child(center_wrap)
+func _build_bag_frame(parent: Control) -> void:
+	var center := CenterContainer.new()
+	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	parent.add_child(center)
 
 	bag_panel = PanelContainer.new()
 	bag_panel.visible = false
-	bag_panel.custom_minimum_size = Vector2(460, 380)
-	var style := StyleBoxFlat.new()
-	style.bg_color = Color(0.24, 0.14, 0.06, 0.96)
-	style.border_color = Color(0.88, 0.68, 0.24, 1.0)
-	style.set_border_width_all(4); style.set_corner_radius_all(18); style.set_content_margin_all(18)
-	bag_panel.add_theme_stylebox_override("panel", style)
-	center_wrap.add_child(bag_panel)
+	bag_panel.custom_minimum_size = Vector2(510, 400)
+	var bstyle := StyleBoxFlat.new()
+	bstyle.bg_color = Color(0.09, 0.12, 0.16, 0.97)
+	bstyle.border_color = Color(0.35, 0.85, 0.45, 1.0)
+	bstyle.set_border_width_all(3); bstyle.set_corner_radius_all(18); bstyle.set_content_margin_all(14)
+	bag_panel.add_theme_stylebox_override("panel", bstyle)
+	center.add_child(bag_panel)
 
 	var vbox := VBoxContainer.new()
-	vbox.add_theme_constant_override("separation", 12)
+	vbox.add_theme_constant_override("separation", 10)
 	bag_panel.add_child(vbox)
 
-	var header := HBoxContainer.new()
-	vbox.add_child(header)
+	var hdr := HBoxContainer.new()
+	vbox.add_child(hdr)
+
 	var title := Label.new()
-	title.text = "FARMER BAG (Tap Seed to Equip)"
+	title.text = "🎒 FARMER BAG & TOOLS"
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	title.add_theme_font_size_override("font_size", 19)
-	title.add_theme_color_override("font_color", Color(1.0, 0.88, 0.35))
-	header.add_child(title)
+	title.add_theme_font_size_override("font_size", 18)
+	title.add_theme_color_override("font_color", Color(0.55, 1.0, 0.65))
+	hdr.add_child(title)
 
-	var close_btn := Button.new()
-	close_btn.text = " X "; close_btn.custom_minimum_size = Vector2(40, 36)
-	close_btn.pressed.connect(_toggle_bag)
-	header.add_child(close_btn)
+	bag_cap_lbl = Label.new()
+	bag_cap_lbl.text = "Slots: 0 / 12"
+	bag_cap_lbl.add_theme_font_size_override("font_size", 13)
+	bag_cap_lbl.add_theme_color_override("font_color", Color(0.95, 0.92, 0.55))
+	hdr.add_child(bag_cap_lbl)
 
-	var grid := GridContainer.new()
-	grid.columns = 4
-	grid.add_theme_constant_override("h_separation", 12)
-	grid.add_theme_constant_override("v_separation", 12)
-	grid.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	vbox.add_child(grid)
+	var close_b := Button.new()
+	close_b.text = " ✕ "
+	close_b.custom_minimum_size = Vector2(38, 34)
+	close_b.focus_mode = Control.FOCUS_NONE
+	close_b.pressed.connect(_toggle_bag_panel)
+	hdr.add_child(close_b)
 
-	bag_slot_buttons.clear()
-	for i in range(8):
-		var slot_btn := Button.new()
-		slot_btn.custom_minimum_size = Vector2(94, 94)
-		slot_btn.focus_mode = Control.FOCUS_NONE
-		var idx_copy := i
-		slot_btn.pressed.connect(func(): _on_bag_slot_clicked(idx_copy))
-		grid.add_child(slot_btn)
+	# Category Filter Tabs (ALL, SEEDS, HARVEST, TOOLS)
+	var tabs_hbox := HBoxContainer.new()
+	tabs_hbox.add_theme_constant_override("separation", 8)
+	vbox.add_child(tabs_hbox)
 
-		var svbox := VBoxContainer.new()
-		svbox.name = "VBox"
-		svbox.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-		svbox.alignment = BoxContainer.ALIGNMENT_CENTER
-		svbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		svbox.add_theme_constant_override("separation", 4)
-		slot_btn.add_child(svbox)
+	var tab_defs: Array[Array] = [
+		["all", "ALL"],
+		["seed", "🌱 SEEDS"],
+		["harvest", "🌾 HARVEST"],
+		["tool", "🛠 TOOLS"]
+	]
+	bag_tab_buttons.clear()
+	for td in tab_defs:
+		var fk: String = td[0]
+		var flbl: String = td[1]
+		var tb := Button.new()
+		tb.text = flbl
+		tb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		tb.custom_minimum_size = Vector2(0, 32)
+		tb.focus_mode = Control.FOCUS_NONE
+		tb.add_theme_font_size_override("font_size", 12)
+		tb.pressed.connect(func(): _set_bag_filter(fk))
+		tabs_hbox.add_child(tb)
+		bag_tab_buttons[fk] = tb
 
-		var badge := Panel.new()
-		badge.name = "ColorBadge"; badge.visible = false
-		badge.custom_minimum_size = Vector2(24, 24)
-		badge.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-		badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		var b_style := StyleBoxFlat.new(); b_style.bg_color = Color.RED; b_style.set_corner_radius_all(12)
-		badge.add_theme_stylebox_override("panel", b_style)
-		svbox.add_child(badge)
+	var scroll := ScrollContainer.new()
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	vbox.add_child(scroll)
 
-		var item_name := Label.new()
-		item_name.name = "ItemName"; item_name.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		item_name.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		item_name.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		item_name.add_theme_font_size_override("font_size", 11)
-		svbox.add_child(item_name)
+	bag_list_vbox = VBoxContainer.new()
+	bag_list_vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	bag_list_vbox.add_theme_constant_override("separation", 8)
+	scroll.add_child(bag_list_vbox)
 
-		var item_count := Label.new()
-		item_count.name = "ItemCount"; item_count.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		item_count.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		item_count.add_theme_font_size_override("font_size", 13)
-		item_count.add_theme_color_override("font_color", Color(1.0, 0.88, 0.30))
-		svbox.add_child(item_count)
+func _create_stat_row(title_txt: String, fill_col: Color) -> Array:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 6)
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 
-		bag_slot_buttons.append(slot_btn)
+	var name_lbl := Label.new()
+	name_lbl.text = title_txt
+	name_lbl.custom_minimum_size = Vector2(54, 0)
+	name_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	name_lbl.add_theme_font_size_override("font_size", 11)
+	name_lbl.add_theme_color_override("font_color", Color.WHITE)
+	row.add_child(name_lbl)
 
-	equip_seed_btn = Button.new()
-	equip_seed_btn.text = "SELECT A SEED TO EQUIP"
-	equip_seed_btn.custom_minimum_size = Vector2(0, 46)
-	equip_seed_btn.focus_mode = Control.FOCUS_NONE
-	equip_seed_btn.add_theme_font_size_override("font_size", 15)
-	var eq_style := StyleBoxFlat.new()
-	eq_style.bg_color = Color(0.18, 0.65, 0.22, 1.0)
-	eq_style.border_color = Color.WHITE
-	eq_style.set_border_width_all(2); eq_style.set_corner_radius_all(12)
-	equip_seed_btn.add_theme_stylebox_override("normal", eq_style)
-	equip_seed_btn.add_theme_stylebox_override("hover", eq_style)
-	equip_seed_btn.pressed.connect(_on_equip_seed_button_pressed)
-	vbox.add_child(equip_seed_btn)
+	var bar := ProgressBar.new()
+	bar.min_value = 0.0
+	bar.max_value = 100.0
+	bar.value = 100.0
+	bar.show_percentage = false
+	bar.custom_minimum_size = Vector2(114, 12)
+	bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+	var bg_sb := StyleBoxFlat.new()
+	bg_sb.bg_color = Color(0.16, 0.19, 0.24, 0.95)
+	bg_sb.set_corner_radius_all(6)
+	var fill_sb := StyleBoxFlat.new()
+	fill_sb.bg_color = fill_col
+	fill_sb.set_corner_radius_all(6)
+	bar.add_theme_stylebox_override("background", bg_sb)
+	bar.add_theme_stylebox_override("fill", fill_sb)
+	row.add_child(bar)
+
+	var val_lbl := Label.new()
+	val_lbl.text = "100"
+	val_lbl.custom_minimum_size = Vector2(28, 0)
+	val_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	val_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	val_lbl.add_theme_font_size_override("font_size", 11)
+	val_lbl.add_theme_color_override("font_color", Color(0.92, 0.95, 1.0))
+	row.add_child(val_lbl)
+
+	return [bar, val_lbl, row]
 
 func _build_phone_frame(parent: Control) -> void:
 	var center_wrap := CenterContainer.new()
@@ -969,32 +2318,25 @@ func _build_phone_frame(parent: Control) -> void:
 	home_btn.pressed.connect(_toggle_phone)
 	phone_vbox.add_child(home_btn)
 
-func _toggle_bag() -> void:
-	_refresh_bag_ui()
-	bag_panel.visible = not bag_panel.visible
-	if bag_panel.visible: phone_frame.visible = false
-	bag_toggled.emit(bag_panel.visible)
-
 func _toggle_phone() -> void:
 	phone_frame.visible = not phone_frame.visible
-	if phone_frame.visible: bag_panel.visible = false
 	phone_toggled.emit(phone_frame.visible)
 
 func _on_joy_base_draw() -> void:
 	var c := joy_base.size * 0.5
-	var r := minf(c.x, c.y) - 6.0
+	var r: float = minf(c.x, c.y) - 6.0
 	joy_base.draw_circle(c, r, Color(0.1, 0.1, 0.1, 0.35))
 	joy_base.draw_arc(c, r, 0.0, TAU, 36, Color(1.0, 1.0, 1.0, 0.45), 3.0)
 
 func _on_joy_knob_draw() -> void:
 	var c := joy_knob.size * 0.5
-	var r := minf(c.x, c.y) - 4.0
+	var r: float = minf(c.x, c.y) - 4.0
 	joy_knob.draw_circle(c, r, Color(1.0, 1.0, 1.0, 0.80))
 	joy_knob.draw_arc(c, r, 0.0, TAU, 24, Color(0.2, 0.6, 0.2, 0.9), 2.5)
 
 func _on_joy_gui_input(event: InputEvent) -> void:
 	var center := joy_base.size * 0.5
-	var max_dist := (minf(joy_base.size.x, joy_base.size.y) * 0.5) - (joy_knob.size.x * 0.45)
+	var max_dist: float = (minf(joy_base.size.x, joy_base.size.y) * 0.5) - (joy_knob.size.x * 0.45)
 	if event is InputEventScreenTouch:
 		if event.pressed and joy_touch_index == -1:
 			joy_touch_index = event.index
@@ -1020,7 +2362,11 @@ func _update_joystick(touch_pos: Vector2, center: Vector2, max_dist: float) -> v
 
 func _create_round_button(label_text: String, bg_col: Color, btn_size: Vector2) -> Button:
 	var btn := Button.new()
-	btn.text = label_text; btn.custom_minimum_size = btn_size; btn.focus_mode = Control.FOCUS_NONE
+	btn.text = label_text
+	btn.custom_minimum_size = btn_size
+	btn.focus_mode = Control.FOCUS_NONE
+	btn.action_mode = BaseButton.ACTION_MODE_BUTTON_PRESS
+	btn.mouse_filter = Control.MOUSE_FILTER_STOP
 	btn.add_theme_font_size_override("font_size", 16)
 	var normal := StyleBoxFlat.new()
 	normal.bg_color = bg_col; normal.border_color = Color(1.0, 1.0, 1.0, 0.65)
@@ -1032,8 +2378,12 @@ func _create_round_button(label_text: String, bg_col: Color, btn_size: Vector2) 
 
 func _create_pill_button(label_text: String, bg_col: Color) -> Button:
 	var btn := Button.new()
-	btn.text = label_text; btn.custom_minimum_size = Vector2(102, 50); btn.focus_mode = Control.FOCUS_NONE
-	btn.add_theme_font_size_override("font_size", 15)
+	btn.text = label_text
+	btn.custom_minimum_size = Vector2(102, 50)
+	btn.focus_mode = Control.FOCUS_NONE
+	btn.action_mode = BaseButton.ACTION_MODE_BUTTON_PRESS
+	btn.mouse_filter = Control.MOUSE_FILTER_STOP
+	btn.add_theme_font_size_override("font_size", 14)
 	var normal := StyleBoxFlat.new()
 	normal.bg_color = bg_col; normal.border_color = Color(1.0, 1.0, 1.0, 0.7)
 	normal.set_border_width_all(2); normal.set_corner_radius_all(14)

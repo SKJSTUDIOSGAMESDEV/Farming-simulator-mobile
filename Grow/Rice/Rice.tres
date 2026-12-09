@@ -1,0 +1,24 @@
+[gd_resource type="Resource" script_class="CropData" format=3 uid="uid://bk5qctvsyohkm"]
+
+[ext_resource type="Script" uid="uid://ct21otc44dajn" path="res://Grow/cropdata.gd" id="1_hpn55"]
+[ext_resource type="PackedScene" uid="uid://bat26exqkti18" path="res://Grow/Rice/dhan_stage_1_seedling.tscn" id="2_uk8g8"]
+[ext_resource type="PackedScene" uid="uid://dk5mqvrvptt35" path="res://Grow/Rice/dhan_stage_2_tillering.tscn" id="3_h65us"]
+[ext_resource type="PackedScene" uid="uid://cgnbkfxci5ve8" path="res://Grow/Rice/dhan_stage_3_panicle_green.tscn" id="4_bk256"]
+[ext_resource type="PackedScene" uid="uid://bmiha5cr54v1m" path="res://Grow/Rice/dhan_stage_4_harvest.tscn" id="5_h01wa"]
+
+[resource]
+script = ExtResource("1_hpn55")
+crop_name = "Rice"
+seed_item_id = "R_S"
+harvest_item_id = "R"
+harvest_display_name = "Fresh Rice"
+harvest_badge_color = Color(1, 0.9254902, 0.6901961, 1)
+seed_buy_price = 18
+crop_sell_price = 2
+max_daily_sell_quota = 500
+harvest_yield = 20
+stage_1_model = ExtResource("2_uk8g8")
+stage_2_model = ExtResource("3_h65us")
+stage_3_model = ExtResource("4_bk256")
+stage_4_model = ExtResource("5_h01wa")
+metadata/_custom_type_script = "uid://ct21otc44dajn"

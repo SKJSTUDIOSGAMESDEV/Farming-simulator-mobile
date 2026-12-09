@@ -73,6 +73,7 @@ func build_app_ui(container: Control, player: Node, _day_night: Node, _phone_os:
 		post_likes += 5
 		photo_lbl.text = "🍅 [NEW FARM POST]\n%s" % post_caption
 		likes_lbl.text = "❤ %d Likes" % post_likes
+		if player and player.has_method("save_player_data"): player.save_player_data()
 		if player and player.has_method("show_notification"):
 			player.show_notification("Instagram par nayi photo post ho gayi!")
 	)

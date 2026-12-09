@@ -1,6 +1,18 @@
 class_name SeedItemData
 extends Resource
 
+@export var crop_data: CropData:
+	set(value):
+		crop_data = value
+		if crop_data != null:
+			seed_id = crop_data.seed_item_id
+			seed_name = crop_data.crop_name + " Seed"
+			buy_price = crop_data.seed_buy_price
+			badge_color = crop_data.harvest_badge_color
+			max_daily_buy_stock = crop_data.max_daily_buy_stock
+			hand_model_scene = crop_data.hand_seed_model
+			hand_model_scale = crop_data.hand_model_scale
+
 @export_group("Seed Identity & Shop Price")
 @export var seed_id: String = "tomato_seed"
 @export var seed_name: String = "Tomato Seed"

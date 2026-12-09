@@ -1,0 +1,13 @@
+[gd_resource type="Resource" script_class="ToolData" format=3 uid="uid://cy8nos0ktfcpd"]
+
+[ext_resource type="PackedScene" uid="uid://dhp2l3imod7ty" path="res://world/player/tools/bucket.glb" id="1_yonbd"]
+[ext_resource type="Script" uid="uid://cbgkudnbno37" path="res://world/player/tools/tool_data.gd" id="2_8d5ka"]
+
+[resource]
+script = ExtResource("2_8d5ka")
+tool_id = "bucket"
+tool_name = "bucket"
+category = 1
+hand_model_scene = ExtResource("1_yonbd")
+model_scale = Vector3(1, 1, 1)
+metadata/_custom_type_script = "uid://cbgkudnbno37"

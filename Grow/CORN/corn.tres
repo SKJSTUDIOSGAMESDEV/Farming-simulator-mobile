@@ -1,0 +1,25 @@
+[gd_resource type="Resource" script_class="CropData" format=3 uid="uid://d11tqxcinr2ta"]
+
+[ext_resource type="Script" uid="uid://ct21otc44dajn" path="res://Grow/cropdata.gd" id="1_22tt6"]
+[ext_resource type="PackedScene" uid="uid://bjrrsokclmgd1" path="res://Grow/CORN/corn.tscn" id="2_ajfgc"]
+[ext_resource type="PackedScene" uid="uid://sxargtur7q2p" path="res://Grow/CORN/corn_2.tscn" id="3_qdr35"]
+[ext_resource type="PackedScene" uid="uid://bgxgdsdvsge3k" path="res://Grow/CORN/corn_3.tscn" id="4_5g42o"]
+[ext_resource type="PackedScene" uid="uid://sfmor8vhv1op" path="res://Grow/CORN/corn_4.tscn" id="5_qcgap"]
+
+[resource]
+script = ExtResource("1_22tt6")
+crop_name = "Corn"
+seed_item_id = "C_S"
+harvest_item_id = "C"
+harvest_display_name = "Fresh Corn"
+hunger_restore = 40.0
+hp_restore = 15.0
+stamina_restore = 20.0
+seed_buy_price = 125
+crop_sell_price = 13
+harvest_yield = 10
+stage_1_model = ExtResource("2_ajfgc")
+stage_2_model = ExtResource("3_qdr35")
+stage_3_model = ExtResource("4_5g42o")
+stage_4_model = ExtResource("5_qcgap")
+metadata/_custom_type_script = "uid://ct21otc44dajn"
