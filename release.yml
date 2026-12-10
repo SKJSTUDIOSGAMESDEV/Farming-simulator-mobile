@@ -1,0 +1,142 @@
+name: Build Release AAB / APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_format:
+        description: 'Format chunein (aab = Play Store, apk = Phone Install)'
+        type: choice
+        options:
+          - aab
+          - apk
+        default: 'aab'
+      upload_itch:
+        description: 'Kya itch.io par bhi upload karna hai? (Sirf APK ke liye)'
+        type: boolean
+        default: false
+
+env:
+  GODOT_VER: "4.8-beta5"
+  TEMPLATE_DIR: "4.8.beta5"
+  GAME_NAME: "MyFarmingSimulator"
+  ITCH_USER: "skj-studio"
+  ITCH_PROJECT: "my-farming-simulator-game"
+
+jobs:
+  build-release:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: 1. Download Project
+        uses: actions/checkout@v5
+        with:
+          lfs: true
+
+      - name: 2. Install Godot 4.8-beta5 & Export Templates
+        run: |
+          wget -q https://github.com/godotengine/godot-builds/releases/download/${GODOT_VER}/Godot_v${GODOT_VER}_linux.x86_64.zip
+          unzip -q Godot_v${GODOT_VER}_linux.x86_64.zip
+          sudo mv Godot_v${GODOT_VER}_linux.x86_64 /usr/local/bin/godot
+          sudo chmod +x /usr/local/bin/godot
+
+          mkdir -p ~/.local/share/godot/export_templates/${TEMPLATE_DIR}
+          wget -q https://github.com/godotengine/godot-builds/releases/download/${GODOT_VER}/Godot_v${GODOT_VER}_export_templates.tpz
+          unzip -q Godot_v${GODOT_VER}_export_templates.tpz
+          mv templates/* ~/.local/share/godot/export_templates/${TEMPLATE_DIR}/
+
+      - name: 3. Setup Java 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: 4. Install Android SDK & Configure Gradle + Keystore
+        env:
+          B64: ${{ secrets.KEYSTORE_B64 }}
+          ALIAS: ${{ secrets.KEYSTORE_ALIAS }}
+          PASS: ${{ secrets.KEYSTORE_PASS }}
+        run: |
+          SDK_DIR="$HOME/android-sdk"
+          mkdir -p "$SDK_DIR/cmdline-tools"
+          wget -q https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -O cmdtools.zip
+          unzip -q cmdtools.zip -d "$SDK_DIR/cmdline-tools"
+          mv "$SDK_DIR/cmdline-tools/cmdline-tools" "$SDK_DIR/cmdline-tools/latest"
+          rm cmdtools.zip
+
+          yes | "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+          "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" "platform-tools" "platforms;android-36" "build-tools;36.1.0"
+
+          echo "ANDROID_HOME=$SDK_DIR" >> $GITHUB_ENV
+          echo "ANDROID_SDK_ROOT=$SDK_DIR" >> $GITHUB_ENV
+          echo "$SDK_DIR/platform-tools" >> $GITHUB_PATH
+
+          mkdir -p ~/.config/godot
+          for CFG in editor_settings-4.tres editor_settings-4.8.tres; do
+            cat <<EOF > ~/.config/godot/$CFG
+          [gd_resource type="EditorSettings" format=3]
+          [resource]
+          export/android/android_sdk_path = "$SDK_DIR"
+          export/android/build/automatically_delete_build_directory = true
+          EOF
+          done
+
+          # ETC2/ASTC texture compression ON karna
+          if ! grep -q "import_etc2_astc" project.godot; then
+            printf '\n[rendering]\n\ntextures/vram_compression/import_etc2_astc=true\n' >> project.godot
+          else
+            sed -i 's|^textures/vram_compression/import_etc2_astc=.*|textures/vram_compression/import_etc2_astc=true|g' project.godot
+          fi
+
+          # Purana android/build hata dein taaki Godot khud fresh build directory setup kare
+          rm -rf android/build
+
+          # Format set karna (1 = AAB, 0 = APK)
+          if [ "${{ inputs.build_format }}" = "aab" ]; then
+            FMT_CODE=1
+          else
+            FMT_CODE=0
+          fi
+
+          # Keystore decode aur Gradle preset update karna
+          echo "$B64" | tr -d '\n\r ' | base64 --decode > "$PWD/release.keystore"
+          sed -i '/^keystore\/release/d' export_presets.cfg
+          sed -i '/^gradle_build\/use_gradle_build/d' export_presets.cfg
+          sed -i '/^gradle_build\/export_format/d' export_presets.cfg
+          sed -i '/^gradle_build\/compress_native_libraries/d' export_presets.cfg
+
+          cat <<EOF >> export_presets.cfg
+          keystore/release="$PWD/release.keystore"
+          keystore/release_user="$ALIAS"
+          keystore/release_password="$PASS"
+          gradle_build/use_gradle_build=true
+          gradle_build/export_format=$FMT_CODE
+          gradle_build/compress_native_libraries=true
+          EOF
+
+      - name: 5. Re-import Textures (ETC2/ASTC)
+        run: |
+          godot --headless --import || true
+
+      - name: 6. Export Signed Release (${{ inputs.build_format }})
+        run: |
+          mkdir -p build
+          EXT="${{ inputs.build_format }}"
+          godot --headless --export-release "Android" build/${GAME_NAME}.${EXT}
+          ls -lh build/
+
+      - name: 7. Upload Release Artifact (${{ inputs.build_format }})
+        uses: actions/upload-artifact@v5
+        with:
+          name: ${{ env.GAME_NAME }}-Release-${{ inputs.build_format }}
+          path: build/*
+          retention-days: 3
+
+      - name: 8. Push APK directly to itch.io
+        if: ${{ inputs.upload_itch == true && inputs.build_format == 'apk' }}
+        env:
+          BUTLER_API_KEY: ${{ secrets.ITCH_API_KEY }}
+        run: |
+          wget -q https://broth.itch.zone/butler/linux-amd64/LATEST/archive/default -O butler.zip
+          unzip -q butler.zip
+          chmod +x butler
+          ./butler push build/${GAME_NAME}.apk ${ITCH_USER}/${ITCH_PROJECT}:android
