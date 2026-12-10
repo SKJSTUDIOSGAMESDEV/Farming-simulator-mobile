@@ -1,0 +1,25 @@
+[gd_resource type="Resource" script_class="CropData" format=3 uid="uid://c2yn8mlrim0ex"]
+
+[ext_resource type="Script" uid="uid://ct21otc44dajn" path="res://Grow/cropdata.gd" id="1_r0xi2"]
+[ext_resource type="PackedScene" uid="uid://b8x1n5pb8sfbm" path="res://Grow/cauliflower/cauliflower_stage_1_sprout.tscn" id="2_wcx0p"]
+[ext_resource type="PackedScene" uid="uid://n7obyxq4no0a" path="res://Grow/cauliflower/cauliflower_stage_2_leafy_rosette.tscn" id="3_k84nf"]
+[ext_resource type="PackedScene" uid="uid://dommon31nj0t1" path="res://Grow/cauliflower/cauliflower_stage_3_curd_forming.tscn" id="4_jxrda"]
+[ext_resource type="PackedScene" uid="uid://cmf05dnvrfwnd" path="res://Grow/cauliflower/cauliflower_stage_4_harvest_ready.tscn" id="5_lu5pv"]
+
+[resource]
+script = ExtResource("1_r0xi2")
+crop_name = "cauliflower"
+seed_item_id = "CF_S"
+harvest_item_id = "CF"
+harvest_display_name = "Fresh cauliflower"
+harvest_badge_color = Color(0.36862746, 0.6509804, 0.3019608, 0)
+seed_buy_price = 165
+crop_sell_price = 56
+harvest_yield = 3
+stage_1_model = ExtResource("2_wcx0p")
+stage_2_model = ExtResource("3_k84nf")
+stage_3_model = ExtResource("4_jxrda")
+stage_4_model = ExtResource("5_lu5pv")
+hand_seed_model = ExtResource("5_lu5pv")
+hand_harvest_model = ExtResource("5_lu5pv")
+metadata/_custom_type_script = "uid://ct21otc44dajn"

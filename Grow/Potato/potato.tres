@@ -1,0 +1,21 @@
+[gd_resource type="Resource" script_class="CropData" format=3 uid="uid://bhf4kd7xg8837"]
+
+[ext_resource type="Script" uid="uid://ct21otc44dajn" path="res://Grow/cropdata.gd" id="1_e7e07"]
+[ext_resource type="PackedScene" uid="uid://dk1woydh2rc38" path="res://Grow/Potato/potato_stage_1_sprout.tscn" id="2_i8m80"]
+[ext_resource type="PackedScene" uid="uid://deeiyv6fwhof6" path="res://Grow/Potato/potato_stage_2_vegetative.tscn" id="3_t3oh8"]
+[ext_resource type="PackedScene" uid="uid://kf6ff17ggnyq" path="res://Grow/Potato/potato_stage_3_flowering.tscn" id="4_aa7mi"]
+[ext_resource type="PackedScene" uid="uid://b5v2q8aud0mmv" path="res://Grow/Potato/potato_stage_4_harvest_ready.tscn" id="5_oy6xo"]
+
+[resource]
+script = ExtResource("1_e7e07")
+harvest_badge_color = Color(0.8509804, 0.6509804, 0.3019608, 0)
+seed_buy_price = 110
+crop_sell_price = 12
+harvest_yield = 10
+stage_1_model = ExtResource("2_i8m80")
+stage_2_model = ExtResource("3_t3oh8")
+stage_3_model = ExtResource("4_aa7mi")
+stage_4_model = ExtResource("5_oy6xo")
+hand_seed_model = ExtResource("5_oy6xo")
+hand_harvest_model = ExtResource("5_oy6xo")
+metadata/_custom_type_script = "uid://ct21otc44dajn"

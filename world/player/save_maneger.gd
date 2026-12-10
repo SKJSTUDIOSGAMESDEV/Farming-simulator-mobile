@@ -38,6 +38,8 @@ func save_full_game(slot_id: String = "", silent: bool = false) -> bool:
 		active_slot = str(get_tree().root.get_meta("active_save_slot"))
 
 	get_tree().root.set_meta("active_save_slot", active_slot)
+	get_tree().call_group("buyer_pickup", "save_pickup_to_disk")
+	
 
 	var data := PlayerSaveData.new()
 	data.slot_exists = true

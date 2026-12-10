@@ -1,0 +1,28 @@
+[gd_resource type="Resource" script_class="CropData" format=3 uid="uid://dg43b2r577om6"]
+
+[ext_resource type="Script" uid="uid://ct21otc44dajn" path="res://Grow/cropdata.gd" id="1_xfxd3"]
+[ext_resource type="PackedScene" uid="uid://b3qcnkagm8dtj" path="res://Grow/carrot/carrot_stage_1_sprout.tscn" id="2_y22uo"]
+[ext_resource type="PackedScene" uid="uid://bj2d5th2lae4l" path="res://Grow/carrot/carrot_stage_2_vegetative.tscn" id="3_gwtk0"]
+[ext_resource type="PackedScene" uid="uid://c6qbo80edptwu" path="res://Grow/carrot/carrot_stage_3_root_forming.tscn" id="4_lbeq1"]
+[ext_resource type="PackedScene" uid="uid://diglm4x5b7rys" path="res://Grow/carrot/carrot_stage_4_harvest_ready.tscn" id="5_o508i"]
+
+[resource]
+script = ExtResource("1_xfxd3")
+crop_name = "Carrot"
+seed_item_id = "CA_S"
+harvest_item_id = "CA"
+harvest_display_name = "Carrot"
+harvest_badge_color = Color(0.8509804, 0, 0, 0)
+hunger_restore = 25.0
+hp_restore = 12.0
+stamina_restore = 20.0
+seed_buy_price = 180
+crop_sell_price = 19
+harvest_yield = 10
+stage_1_model = ExtResource("2_y22uo")
+stage_2_model = ExtResource("3_gwtk0")
+stage_3_model = ExtResource("4_lbeq1")
+stage_4_model = ExtResource("5_o508i")
+hand_seed_model = ExtResource("5_o508i")
+hand_harvest_model = ExtResource("5_o508i")
+metadata/_custom_type_script = "uid://ct21otc44dajn"

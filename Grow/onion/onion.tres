@@ -1,0 +1,28 @@
+[gd_resource type="Resource" script_class="CropData" format=3 uid="uid://gwskburvx5bo"]
+
+[ext_resource type="Script" uid="uid://ct21otc44dajn" path="res://Grow/cropdata.gd" id="1_arxf8"]
+[ext_resource type="PackedScene" uid="uid://brpkgh6lv6t5r" path="res://Grow/onion/onion_stage_1_sprout.tscn" id="2_3kggn"]
+[ext_resource type="PackedScene" uid="uid://ccaoabcc25e3a" path="res://Grow/onion/onion_stage_2_vegetative.tscn" id="3_gne0l"]
+[ext_resource type="PackedScene" uid="uid://brp061xfyijei" path="res://Grow/onion/onion_stage_3_bulb_forming.tscn" id="4_fol46"]
+[ext_resource type="PackedScene" uid="uid://bct7236uf2gp7" path="res://Grow/onion/onion_stage_4_harvest_ready.tscn" id="5_un4fl"]
+
+[resource]
+script = ExtResource("1_arxf8")
+crop_name = "ONION"
+seed_item_id = "O_S"
+harvest_item_id = "O"
+harvest_display_name = "Fresh onion"
+harvest_badge_color = Color(0.6509804, 0, 0.70980394, 0)
+hunger_restore = 12.0
+hp_restore = 7.0
+stamina_restore = 22.0
+seed_buy_price = 160
+crop_sell_price = 17
+harvest_yield = 10
+stage_1_model = ExtResource("2_3kggn")
+stage_2_model = ExtResource("3_gne0l")
+stage_3_model = ExtResource("4_fol46")
+stage_4_model = ExtResource("5_un4fl")
+hand_seed_model = ExtResource("5_un4fl")
+hand_harvest_model = ExtResource("5_un4fl")
+metadata/_custom_type_script = "uid://ct21otc44dajn"

@@ -1,0 +1,9 @@
+[gd_resource type="Resource" script_class="FoodItemData" format=3 uid="uid://byl6vodue5eor"]
+
+[ext_resource type="Script" uid="uid://cpvi6tfw38vtj" path="res://Resturant/FoodData/fooditemdata.gd" id="1_5s6oc"]
+
+[resource]
+script = ExtResource("1_5s6oc")
+restaurant_buy_price = 40
+sell_price = 35
+metadata/_custom_type_script = "uid://cpvi6tfw38vtj"

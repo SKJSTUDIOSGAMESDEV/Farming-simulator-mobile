@@ -1,0 +1,28 @@
+[gd_resource type="Resource" script_class="CropData" format=3 uid="uid://cdoqojwiloskt"]
+
+[ext_resource type="Script" uid="uid://ct21otc44dajn" path="res://Grow/cropdata.gd" id="1_y3ph7"]
+[ext_resource type="PackedScene" uid="uid://04tnw5v5r2bn" path="res://Grow/Tomato/tomato_stage_2_vegetative.tscn" id="2_r1hdt"]
+[ext_resource type="PackedScene" uid="uid://d3qnqljrwd5pa" path="res://Grow/Tomato/tomato_stage_3_flowering_green.tscn" id="3_5c5dt"]
+[ext_resource type="PackedScene" uid="uid://ecxddktg5ngh" path="res://Grow/Tomato/tomato_stage_4_harvest_ripe.tscn" id="4_mfcq4"]
+
+[resource]
+script = ExtResource("1_y3ph7")
+crop_name = "Tomato"
+seed_item_id = "T_S"
+harvest_item_id = "T"
+harvest_display_name = "Fresh Tomato"
+harvest_badge_color = Color(0.8509804, 0, 0, 0)
+hunger_restore = 25.0
+hp_restore = 44.0
+stamina_restore = 22.0
+seed_buy_price = 160
+crop_sell_price = 17
+max_daily_sell_quota = 50
+harvest_yield = 10
+stage_1_model = ExtResource("2_r1hdt")
+stage_2_model = ExtResource("2_r1hdt")
+stage_3_model = ExtResource("3_5c5dt")
+stage_4_model = ExtResource("4_mfcq4")
+hand_seed_model = ExtResource("4_mfcq4")
+hand_harvest_model = ExtResource("4_mfcq4")
+metadata/_custom_type_script = "uid://ct21otc44dajn"

@@ -1,0 +1,25 @@
+[gd_resource type="Resource" script_class="CropData" format=3 uid="uid://6abag7m6ex8d"]
+
+[ext_resource type="Script" uid="uid://ct21otc44dajn" path="res://Grow/cropdata.gd" id="1_h8hge"]
+[ext_resource type="PackedScene" uid="uid://ck218ocqqasjg" path="res://Grow/cabbage/cabbage_stage_1_sprout.tscn" id="2_7kcr0"]
+[ext_resource type="PackedScene" uid="uid://casuxamswa6h5" path="res://Grow/cabbage/cabbage_stage_2_leafy_rosette.tscn" id="3_emugt"]
+[ext_resource type="PackedScene" uid="uid://d1juy10prisih" path="res://Grow/cabbage/cabbage_stage_3_head_forming.tscn" id="4_p1pfi"]
+[ext_resource type="PackedScene" uid="uid://dn7sxm2l8p1c4" path="res://Grow/cabbage/cabbage_stage_4_harvest_ready.tscn" id="5_loey8"]
+
+[resource]
+script = ExtResource("1_h8hge")
+crop_name = "Cabbage"
+seed_item_id = "Ca_S"
+harvest_item_id = "CAB"
+harvest_display_name = "Fresh cabbage"
+harvest_badge_color = Color(0, 0.5137255, 0.13725491, 0)
+seed_buy_price = 145
+crop_sell_price = 74
+harvest_yield = 2
+stage_1_model = ExtResource("2_7kcr0")
+stage_2_model = ExtResource("3_emugt")
+stage_3_model = ExtResource("4_p1pfi")
+stage_4_model = ExtResource("5_loey8")
+hand_seed_model = ExtResource("5_loey8")
+hand_harvest_model = ExtResource("5_loey8")
+metadata/_custom_type_script = "uid://ct21otc44dajn"

@@ -2,11 +2,14 @@ extends StaticBody3D
 
 enum PlaceableType { CRATE, SOFA, CHAIR, BENCH, SCARECROW }
 
-@export_group("Light Switch Settings")
+@export_group("Light Switch & Night Auto-Light Settings")
 @export var auto_toggle_light_on_enter: bool = false
+@export var auto_night_light_enabled: bool = true
+@export var night_light_on_hour: float = 19.0  # Shaam 7:00 PM (19:00) par light show
+@export var morning_light_off_hour: float = 7.0 # Subah 7:00 AM (7:00) par light hide
 
 @export_group("Sleep Settings")
-@export var earliest_sleep_hour: float = 15.0  # 15.0 = 3:00 PM
+@export var earliest_sleep_hour: float = 12.0  # 12.0 = Dopahar 12:00 PM ke baad so sakta hai
 
 @export_group("Custom .glb Models (Empty = Inbuilt 3D Model Banega)")
 @export var crate_glb_model: PackedScene
@@ -19,6 +22,7 @@ enum PlaceableType { CRATE, SOFA, CHAIR, BENCH, SCARECROW }
 var is_open: bool = false
 var is_light_on: bool = false
 var is_sleeping: bool = false
+var _last_night_mode: int = -1 # -1 = uninitialized, 0 = day (hide), 1 = night (show)
 
 var _player_near: Node = null
 var _active_zone: String = ""  # "door", "switch", "bed"
@@ -55,14 +59,33 @@ func _ready() -> void:
 	add_to_group("farmhouse_builder")
 	if has_node("OmniLight3D"):
 		is_light_on = $OmniLight3D.visible
+	elif has_node("light"):
+		is_light_on = $light.visible
 	_build_placement_hud()
 
 func _process(_delta: float) -> void:
+	if auto_night_light_enabled:
+		_update_auto_night_lights()
+
 	if _is_placing and _ghost_node != null:
 		var player := get_tree().get_first_node_in_group("player") as Node3D
 		if player != null:
 			var tf := _compute_placement_transform(player)
 			_ghost_node.global_transform = tf
+
+# Shaam 7:00 PM (19:00) par light show aur Subah 7:00 AM (7:00) par light hide
+func _update_auto_night_lights() -> void:
+	var dn := get_tree().get_first_node_in_group("day_night_system")
+	if dn == null or not ("time_of_day" in dn):
+		return
+
+	var hr: float = float(dn.time_of_day)
+	var is_night_hours: bool = (hr >= night_light_on_hour or hr < morning_light_off_hour)
+	var mode_now: int = 1 if is_night_hours else 0
+
+	if mode_now != _last_night_mode:
+		_last_night_mode = mode_now
+		toggle_room_light(is_night_hours)
 
 func _compute_placement_transform(player: Node3D) -> Transform3D:
 	var cam: Camera3D = player.get("fps_camera") if ("fps_camera" in player) else null
@@ -71,11 +94,11 @@ func _compute_placement_transform(player: Node3D) -> Transform3D:
 	var target: Vector3 = origin + fwd.normalized() * 2.4
 	target.y = player.global_position.y
 
-	var space := get_world_3d().direct_space_state
+	var space: PhysicsDirectSpaceState3D = get_world_3d().direct_space_state
 	if space != null:
 		var q := PhysicsRayQueryParameters3D.create(origin, origin + fwd.normalized() * 4.5)
 		q.exclude = [player.get_rid()]
-		var hit := space.intersect_ray(q)
+		var hit: Dictionary = space.intersect_ray(q)
 		if not hit.is_empty():
 			var hit_pos: Vector3 = hit["position"]
 			var hit_norm: Vector3 = hit["normal"]
@@ -147,8 +170,7 @@ func _build_placement_hud() -> void:
 
 	for t_id in [PlaceableType.CRATE, PlaceableType.SOFA, PlaceableType.CHAIR, PlaceableType.BENCH, PlaceableType.SCARECROW]:
 		var ibtn := Button.new()
-		ibtn.text = "%s
-(₹%d)" % [PROP_NAMES[t_id].split(" ")[0], int(PROP_COSTS[t_id])]
+		ibtn.text = "%s\n(₹%d)" % [PROP_NAMES[t_id].split(" ")[0], int(PROP_COSTS[t_id])]
 		ibtn.custom_minimum_size = Vector2(74, 42)
 		ibtn.focus_mode = Control.FOCUS_NONE
 		ibtn.add_theme_font_size_override("font_size", 11)
@@ -265,7 +287,6 @@ func _spawn_placed_prop(t_id: int, world_pos: Vector3, rot_deg: float) -> void:
 	holder.global_position = world_pos
 	holder.global_rotation_degrees = Vector3(0.0, rot_deg, 0.0)
 
-	# Agar CRATE hai to usmein Storage Crate interaction script/zone attach karein
 	if t_id == PlaceableType.CRATE:
 		var world_root := get_tree().current_scene
 		if world_root != null and world_root.has_method("attach_crate_interaction"):
@@ -445,12 +466,17 @@ func _on_door_2_body_exited(body: Node3D) -> void:
 		_disconnect_player_zone(body)
 
 # ==========================================================
-# 2. ROOM LIGHT SWITCH (ON / OFF)
+# 2. ROOM LIGHT SWITCH (7:00 PM AUTO SHOW, 7:00 AM AUTO HIDE + MANUAL)
 # ==========================================================
 func toggle_room_light(turn_on: bool = not is_light_on) -> void:
 	is_light_on = turn_on
 	if has_node("OmniLight3D"):
 		$OmniLight3D.visible = is_light_on
+	if has_node("light"):
+		if is_light_on:
+			$light.show()
+		else:
+			$light.hide()
 
 func _on_shuffech_body_entered(body: Node3D) -> void:
 	if body.is_in_group("player"):
@@ -469,11 +495,11 @@ func _on_shuffech_body_exited(body: Node3D) -> void:
 			_disconnect_player_zone(body)
 
 # ==========================================================
-# 3. BED SLEEP SYSTEM
+# 3. BED SLEEP SYSTEM (12:00 PM+ OR ANYTIME IN RAIN/STORM)
 # ==========================================================
 func _on_bead_body_entered(body: Node3D) -> void:
 	if body.is_in_group("player"):
-		_connect_player_zone(body, "bed", "HAND dabayein sone ke liye (3:00 PM+ ya Rain/Storm)")
+		_connect_player_zone(body, "bed", "HAND dabayein sone ke liye (12:00 PM+ ya Rain/Storm)")
 
 func _on_bead_body_exited(body: Node3D) -> void:
 	if body == _player_near and _active_zone == "bed":
@@ -488,15 +514,15 @@ func _can_sleep_now() -> Dictionary:
 	var weather_idx: int = int(dn.get("current_weather")) if ("current_weather" in dn) else 0
 	var is_rain_or_storm: bool = (weather_idx == 2 or weather_idx == 3)
 
+	# Rain ya Storm mein koi time limit nahi -> Kabhi bhi so sakte hain!
 	if is_rain_or_storm:
 		return {"ok": true, "reason": "Barish/Toofan ke mausam mein aaram kar rahe hain..."}
 
+	# 12:00 PM (12.0) ke baad so sakte hain (subah 6:00 AM se 12:00 PM tak nahi)
 	if hr >= 6.0 and hr < earliest_sleep_hour:
-		var req_h: int = int(earliest_sleep_hour)
-		var disp_h: int = req_h - 12 if req_h > 12 else req_h
 		return {
 			"ok": false,
-			"reason": "Abhi din hai! %d:00 PM ke baad ya Rain/Storm mein so sakte hain." % disp_h
+			"reason": "Abhi subah hai! Dopahar 12:00 PM ke baad ya Rain/Storm mein so sakte hain."
 		}
 
 	return {"ok": true, "reason": "So rahe hain... (Subah ho rahi hai)"}
