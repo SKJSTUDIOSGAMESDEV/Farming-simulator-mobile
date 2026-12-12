@@ -120,23 +120,16 @@ jobs:
           permissions/access_network_state=true
           EOF
 
-      - name: 5. Import Project First (Resolve UIDs)
+      - name: 5. Import Project Assets (With Timeout Guard)
         run: |
-          godot --headless --import || true
+          timeout 45s godot --headless --import --quit || true
 
-      - name: 6. Install Android Build Template & Inject Java AdMob Bridge
+      - name: 6. Unpack Android Build Template & Inject Java AdMob Bridge
         run: |
-          # Try Godot CLI first, then direct unzip from export_templates as guaranteed fallback
-          godot --headless --install-android-build-template || true
-          if [ ! -d "android/build" ]; then
-            mkdir -p android/build
-            unzip -q ~/.local/share/godot/export_templates/${TEMPLATE_DIR}/android_source.zip -d android/build
-          fi
+          mkdir -p android/build
+          unzip -q ~/.local/share/godot/export_templates/${TEMPLATE_DIR}/android_source.zip -d android/build
 
-          echo "=== Checking android/build structure ==="
-          ls -la android/build/
-
-          # 1. Add Google Play Services Ads dependency & ensure Java source dir in build.gradle
+          # 1. Add Google Play Services Ads dependency & Java source dir
           if [ -f "android/build/build.gradle" ]; then
             sed -i '/dependencies {/a \    implementation "com.google.android.gms:play-services-ads:23.6.0"' android/build/build.gradle
             cat <<'EOF' >> android/build/build.gradle
@@ -201,11 +194,11 @@ jobs:
               public Set<SignalInfo> getPluginSignals() {
                   Set<SignalInfo> signals = new HashSet<>();
                   signals.add(new SignalInfo("_on_interstitial_loaded"));
-                  signals.add(new SignalInfo("_on_interstitial_failed_to_load", String.class));
+                  signals.add(new SignalInfo("_on_interstitial_failed_to_load", String::class.java));
                   signals.add(new SignalInfo("_on_interstitial_close"));
                   signals.add(new SignalInfo("_on_rewarded_video_ad_loaded"));
-                  signals.add(new SignalInfo("_on_rewarded_video_ad_failed_to_load", String.class));
-                  signals.add(new SignalInfo("_on_rewarded_video_ad_rewarded", String.class, Integer.class));
+                  signals.add(new SignalInfo("_on_rewarded_video_ad_failed_to_load", String::class.java));
+                  signals.add(new SignalInfo("_on_rewarded_video_ad_rewarded", String::class.java, Integer::class.java));
                   signals.add(new SignalInfo("_on_rewarded_video_ad_closed"));
                   return signals;
               }

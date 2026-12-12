@@ -3,29 +3,20 @@ extends Node
 # ==============================================================================
 # 1. ADMOB IDS & TEST MODE SWITCH (skj-studio / MyFarmingSimulator)
 # ==============================================================================
-# Abhi testing ke liye true rakhein (Google Test Ads turant dikhenge).
-# Jab sab check ho jaye toh ise false kar dein:
 const USE_TEST_ADS: bool = true
 
-# Aapki Saved Real AdMob IDs:
 const REAL_ADMOB_APP_ID: String = "ca-app-pub-2254879911986031~2081063264"
 const REAL_INTERSTITIAL_ID: String = "ca-app-pub-2254879911986031/6481015266"
 const REAL_REWARDED_ID: String = "ca-app-pub-2254879911986031/6481015266"
 
-# Google Official Test Ad IDs:
 const TEST_INTERSTITIAL_ID: String = "ca-app-pub-3940256099942544/1033173712"
 const TEST_REWARDED_ID: String = "ca-app-pub-3940256099942544/5224354917"
 
 # ==============================================================================
 # 2. ADS TIMING & DEBUG SETTINGS
 # ==============================================================================
-# Testing ke liye 60.0 seconds (1 minute). Baad mein 180.0 (3 min) kar dein:
 const AD_INTERVAL_SECONDS: float = 60.0
-
-# Phone screen par live Ad status dekhne ke liye (baad mein false kar dein):
 const SHOW_DEBUG_LABEL: bool = true
-
-# Internet check interval:
 const INTERNET_CHECK_INTERVAL: float = 4.0
 const PING_URL: String = "https://clients3.google.com/generate_204"
 
@@ -45,9 +36,9 @@ var _status_label: Label
 var _retry_btn: Button
 var _debug_label: Label
 
-# Native Android Singleton (godot-sdk-integrations/godot-admob)
-var _admob_singleton: Object = null
+var _interstitial_ad = null
 var _is_interstitial_loaded: bool = false
+var _rewarded_ad = null
 var _is_rewarded_loaded: bool = false
 var _pending_reward_callback: Callable = Callable()
 
@@ -56,18 +47,16 @@ func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	_build_ui_overlay()
 	_setup_http_checker()
-	_init_admob_singleton()
+	get_tree().create_timer(1.0).timeout.connect(_init_poing_admob)
 	_check_internet_now()
 
 
 func _process(delta: float) -> void:
-	# 1. Internet Check Loop
 	_net_timer += delta
 	if _net_timer >= INTERNET_CHECK_INTERVAL and not _is_checking_net:
 		_net_timer = 0.0
 		_check_internet_now()
 	
-	# 2. Timed Interstitial Ad Loop
 	if _is_online and not get_tree().paused and not _is_ad_showing:
 		_ad_timer += delta
 		if _ad_timer >= AD_INTERVAL_SECONDS:
@@ -83,158 +72,126 @@ func get_active_rewarded_id() -> String:
 	return TEST_REWARDED_ID if USE_TEST_ADS else REAL_REWARDED_ID
 
 
-# ==============================================================================
-# PUBLIC AD FUNCTIONS
-# ==============================================================================
 func show_timed_interstitial_ad() -> void:
-	if not _is_online or _is_ad_showing:
+	if not _is_online or _is_ad_showing or OS.get_name() != "Android":
 		return
 	
-	if OS.get_name() != "Android":
-		_set_debug("Editor Mode: Timed Ad (" + str(AD_INTERVAL_SECONDS) + "s)")
-		return
-	
-	if _admob_singleton != null and _is_interstitial_loaded:
+	if _interstitial_ad != null and _is_interstitial_loaded:
 		_is_ad_showing = true
 		_set_debug("Showing Interstitial Ad...")
-		_admob_singleton.show_interstitial_ad()
+		_interstitial_ad.show()
 	else:
-		_set_debug("Interstitial loading...")
 		_load_interstitial_ad()
 
 
 func show_rewarded_ad_for_money(on_reward_earned: Callable) -> void:
 	if not _is_online:
 		return
-	
 	if OS.get_name() != "Android":
-		_set_debug("Editor Mode: Reward Given!")
 		if on_reward_earned.is_valid():
 			on_reward_earned.call()
 		return
 	
 	_pending_reward_callback = on_reward_earned
-	
-	if _admob_singleton != null and _is_rewarded_loaded:
+	if _rewarded_ad != null and _is_rewarded_loaded:
 		_is_ad_showing = true
-		_set_debug("Showing Rewarded Ad...")
-		_admob_singleton.show_rewarded_ad()
-	elif _admob_singleton != null and _is_interstitial_loaded:
+		var reward_script = load("res://addons/admob/src/api/listeners/OnUserEarnedRewardListener.gd")
+		var listener = reward_script.new()
+		listener.on_user_earned_reward = func(_reward_item):
+			if _pending_reward_callback.is_valid():
+				_pending_reward_callback.call()
+				_pending_reward_callback = Callable()
+		_rewarded_ad.show(listener)
+	elif _interstitial_ad != null and _is_interstitial_loaded:
 		_is_ad_showing = true
-		_set_debug("Showing Backup Ad for Reward...")
 		if _pending_reward_callback.is_valid():
 			_pending_reward_callback.call()
 			_pending_reward_callback = Callable()
-		_admob_singleton.show_interstitial_ad()
+		_interstitial_ad.show()
 	else:
 		_set_debug("Ads loading... 3s baad try karein")
 		_load_rewarded_ad()
 		_load_interstitial_ad()
 
 
-func set_custom_ad_interval(new_seconds: float) -> void:
-	_ad_timer = 0.0
-	_set_debug("Ad Timer Reset (" + str(new_seconds) + "s)")
-
-
-# ==============================================================================
-# ALL-IN-ONE ADMOB SINGLETON INITIALIZATION & SIGNALS
-# ==============================================================================
-func _init_admob_singleton() -> void:
+func _init_poing_admob() -> void:
 	if OS.get_name() != "Android":
 		_set_debug("AdMob: PC/Editor Mode")
 		return
 	
-	# Check standard singleton names used by godot-sdk-integrations/godot-admob
-	for s_name in ["AdmobPlugin", "GodotAdMob", "AdMob"]:
-		if Engine.has_singleton(s_name):
-			_admob_singleton = Engine.get_singleton(s_name)
-			break
-	
-	if _admob_singleton == null:
-		_set_debug("ERROR: AdmobPlugin Singleton Not Found!")
+	if not ClassDB.class_exists("MobileAds"):
+		_set_debug("ERROR: Poing AdMob Native AAR Missing!")
 		return
 	
-	_connect_admob_signals()
-	_set_debug("AdMob Initializing (" + ("TEST" if USE_TEST_ADS else "REAL") + ")...")
-	_admob_singleton.initialize()
-
-
-func _connect_admob_signals() -> void:
-	if _admob_singleton.has_signal("initialization_completed"):
-		_admob_singleton.connect("initialization_completed", func(_status):
-			_set_debug("AdMob Initialized! Loading Ads...")
-			_load_interstitial_ad()
-			_load_rewarded_ad()
-		)
-	else:
-		# Fallback agar signal naam alag ho toh 1.5s baad load karein
-		get_tree().create_timer(1.5).timeout.connect(func():
-			_load_interstitial_ad()
-			_load_rewarded_ad()
-		)
-	
-	# Interstitial Signals
-	if _admob_singleton.has_signal("interstitial_ad_loaded"):
-		_admob_singleton.connect("interstitial_ad_loaded", func(_id = ""):
-			_is_interstitial_loaded = true
-			_set_debug("AdMob Ready (" + ("TEST" if USE_TEST_ADS else "REAL") + ")")
-		)
-	if _admob_singleton.has_signal("interstitial_ad_failed_to_load"):
-		_admob_singleton.connect("interstitial_ad_failed_to_load", func(_id = "", err = ""):
-			_is_interstitial_loaded = false
-			_set_debug("Interstitial Load Fail: " + str(err))
-		)
-	if _admob_singleton.has_signal("interstitial_ad_dismissed_full_screen_content"):
-		_admob_singleton.connect("interstitial_ad_dismissed_full_screen_content", func(_id = ""):
-			_is_ad_showing = false
-			_is_interstitial_loaded = false
-			_ad_timer = 0.0
-			_set_debug("Ad Closed. Next in " + str(AD_INTERVAL_SECONDS) + "s")
-			_load_interstitial_ad()
-		)
-	if _admob_singleton.has_signal("interstitial_ad_failed_to_show_full_screen_content"):
-		_admob_singleton.connect("interstitial_ad_failed_to_show_full_screen_content", func(_id = "", err = ""):
-			_is_ad_showing = false
-			_is_interstitial_loaded = false
-			_set_debug("Interstitial Show Fail: " + str(err))
-			_load_interstitial_ad()
-		)
-	
-	# Rewarded Signals
-	if _admob_singleton.has_signal("rewarded_ad_loaded"):
-		_admob_singleton.connect("rewarded_ad_loaded", func(_id = ""):
-			_is_rewarded_loaded = true
-		)
-	if _admob_singleton.has_signal("rewarded_ad_user_earned_reward"):
-		_admob_singleton.connect("rewarded_ad_user_earned_reward", func(_id = "", _reward = null):
-			_set_debug("Reward Earned!")
-			if _pending_reward_callback.is_valid():
-				_pending_reward_callback.call()
-				_pending_reward_callback = Callable()
-		)
-	if _admob_singleton.has_signal("rewarded_ad_dismissed_full_screen_content"):
-		_admob_singleton.connect("rewarded_ad_dismissed_full_screen_content", func(_id = ""):
-			_is_ad_showing = false
-			_is_rewarded_loaded = false
-			_ad_timer = 0.0
-			_load_rewarded_ad()
-		)
+	_set_debug("Initializing Poing AdMob (" + ("TEST" if USE_TEST_ADS else "REAL") + ")...")
+	ClassDB.class_call_static("MobileAds", "initialize")
+	_load_interstitial_ad()
+	_load_rewarded_ad()
 
 
 func _load_interstitial_ad() -> void:
-	if _admob_singleton != null and _admob_singleton.has_method("load_interstitial_ad"):
-		_admob_singleton.load_interstitial_ad(get_active_interstitial_id())
+	if OS.get_name() != "Android" or not ResourceLoader.exists("res://addons/admob/src/api/InterstitialAdLoader.gd"):
+		return
+	
+	var loader = load("res://addons/admob/src/api/InterstitialAdLoader.gd").new()
+	var load_cb = load("res://addons/admob/src/api/listeners/InterstitialAdLoadCallback.gd").new()
+	var fs_cb = load("res://addons/admob/src/api/listeners/FullScreenContentCallback.gd").new()
+	var ad_req = load("res://addons/admob/src/api/core/AdRequest.gd").new()
+	
+	fs_cb.on_ad_dismissed_full_screen_content = func():
+		_is_ad_showing = false
+		_is_interstitial_loaded = false
+		_ad_timer = 0.0
+		_load_interstitial_ad()
+	
+	fs_cb.on_ad_failed_to_show_full_screen_content = func(_err):
+		_is_ad_showing = false
+		_is_interstitial_loaded = false
+		_load_interstitial_ad()
+	
+	load_cb.on_ad_loaded = func(ad):
+		_interstitial_ad = ad
+		_interstitial_ad.full_screen_content_callback = fs_cb
+		_is_interstitial_loaded = true
+		_set_debug("AdMob Ready (" + ("TEST" if USE_TEST_ADS else "REAL") + ")")
+	
+	load_cb.on_ad_failed_to_load = func(err):
+		_is_interstitial_loaded = false
+		_set_debug("Interstitial Load Fail: " + str(err))
+	
+	loader.load(get_active_interstitial_id(), ad_req, load_cb)
 
 
 func _load_rewarded_ad() -> void:
-	if _admob_singleton != null and _admob_singleton.has_method("load_rewarded_ad"):
-		_admob_singleton.load_rewarded_ad(get_active_rewarded_id())
+	if OS.get_name() != "Android" or not ResourceLoader.exists("res://addons/admob/src/api/RewardedAdLoader.gd"):
+		return
+	
+	var loader = load("res://addons/admob/src/api/RewardedAdLoader.gd").new()
+	var load_cb = load("res://addons/admob/src/api/listeners/RewardedAdLoadCallback.gd").new()
+	var fs_cb = load("res://addons/admob/src/api/listeners/FullScreenContentCallback.gd").new()
+	var ad_req = load("res://addons/admob/src/api/core/AdRequest.gd").new()
+	
+	fs_cb.on_ad_dismissed_full_screen_content = func():
+		_is_ad_showing = false
+		_is_rewarded_loaded = false
+		_load_rewarded_ad()
+	
+	fs_cb.on_ad_failed_to_show_full_screen_content = func(_err):
+		_is_ad_showing = false
+		_is_rewarded_loaded = false
+		_load_rewarded_ad()
+	
+	load_cb.on_ad_loaded = func(ad):
+		_rewarded_ad = ad
+		_rewarded_ad.full_screen_content_callback = fs_cb
+		_is_rewarded_loaded = true
+	
+	load_cb.on_ad_failed_to_load = func(_err):
+		_is_rewarded_loaded = false
+	
+	loader.load(get_active_rewarded_id(), ad_req, load_cb)
 
 
-# ==============================================================================
-# INTERNET CONNECTIVITY GATE & POPUP
-# ==============================================================================
 func _setup_http_checker() -> void:
 	_http = HTTPRequest.new()
 	_http.process_mode = Node.PROCESS_MODE_ALWAYS
@@ -264,7 +221,6 @@ func _on_ping_completed(result: int, response_code: int, _headers: PackedStringA
 func _set_online_state(online: bool) -> void:
 	if _is_online == online:
 		return
-	
 	_is_online = online
 	if _is_online:
 		_popup_bg.visible = false
