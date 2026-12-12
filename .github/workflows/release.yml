@@ -92,10 +92,8 @@ jobs:
 
           if [ "${{ inputs.build_format }}" = "aab" ]; then
             FMT_CODE=1
-            USE_GRADLE=true
           else
             FMT_CODE=0
-            USE_GRADLE=false
           fi
 
           echo "$B64" | tr -d '\n\r ' | base64 --decode > "$PWD/release.keystore"
@@ -113,7 +111,7 @@ jobs:
           keystore/release="$PWD/release.keystore"
           keystore/release_user="$ALIAS"
           keystore/release_password="$PASS"
-          gradle_build/use_gradle_build=$USE_GRADLE
+          gradle_build/use_gradle_build=true
           gradle_build/export_format=$FMT_CODE
           gradle_build/compress_native_libraries=true
           architectures/armeabi-v7a=true
@@ -130,7 +128,7 @@ jobs:
         run: |
           mkdir -p build
           EXT="${{ inputs.build_format }}"
-          godot --headless --export-release "Android" build/${GAME_NAME}.${EXT}
+          godot --headless --verbose --export-release "Android" build/${GAME_NAME}.${EXT}
           ls -lh build/
 
       - name: 7. Upload Release Artifact (${{ inputs.build_format }})
