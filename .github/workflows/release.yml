@@ -120,9 +120,18 @@ jobs:
           permissions/access_network_state=true
           EOF
 
-      - name: 5. Inject Native Java AdMob Bridge into Godot 4.8 Android Template
+      - name: 5. Import Project First (Resolve UIDs)
         run: |
+          godot --headless --import || true
+
+      - name: 6. Install Android Build Template & Inject Java AdMob Bridge
+        run: |
+          # Try Godot CLI first, then direct unzip from export_templates as guaranteed fallback
           godot --headless --install-android-build-template || true
+          if [ ! -d "android/build" ]; then
+            mkdir -p android/build
+            unzip -q ~/.local/share/godot/export_templates/${TEMPLATE_DIR}/android_source.zip -d android/build
+          fi
 
           echo "=== Checking android/build structure ==="
           ls -la android/build/
@@ -147,11 +156,9 @@ jobs:
             sed -i '/com.google.android.gms.ads.APPLICATION_ID/d' android/build/AndroidManifest.xml
             sed -i '/org.godotengine.plugin.v2.GodotAdMob/d' android/build/AndroidManifest.xml
             sed -i "s|</application>|        <meta-data android:name=\"com.google.android.gms.ads.APPLICATION_ID\" android:value=\"${ADMOB_APP_ID}\"/>\n        <meta-data android:name=\"org.godotengine.plugin.v2.GodotAdMob\" android:value=\"com.skjstudio.admob.GodotAdMob\"/>\n    </application>|g" android/build/AndroidManifest.xml
-            echo "=== Updated AndroidManifest.xml ==="
-            cat android/build/AndroidManifest.xml
           fi
 
-          # 3. Create Pure Java GodotPlugin (No Kotlin compiler needed!)
+          # 3. Create Pure Java GodotPlugin
           PKG_DIR="android/build/src/com/skjstudio/admob"
           mkdir -p "$PKG_DIR"
           cat <<'EOF' > "$PKG_DIR/GodotAdMob.java"
@@ -301,10 +308,6 @@ jobs:
               }
           }
           EOF
-
-      - name: 6. Re-import Textures (ETC2/ASTC)
-        run: |
-          godot --headless --import || true
 
       - name: 7. Export Signed Release (${{ inputs.build_format }})
         run: |
