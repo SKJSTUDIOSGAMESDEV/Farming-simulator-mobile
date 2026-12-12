@@ -76,7 +76,6 @@ jobs:
           [gd_resource type="EditorSettings" format=3]
           [resource]
           export/android/android_sdk_path = "$SDK_DIR"
-          export/android/build/automatically_delete_build_directory = true
           EOF
           done
 
@@ -124,11 +123,14 @@ jobs:
         run: |
           timeout 45s godot --headless --import --quit || true
 
-      - name: 6. Export Signed Release (${{ inputs.build_format }})
+      - name: 6. Prepare Clean Android Template & Export (${{ inputs.build_format }})
         run: |
-          mkdir -p build
+          mkdir -p android/build build
+          unzip -q -o ~/.local/share/godot/export_templates/${TEMPLATE_DIR}/android_source.zip -d android/build
+          echo "${TEMPLATE_DIR}" > android/.build_version
+
           EXT="${{ inputs.build_format }}"
-          godot --headless --verbose --export-release "Android" build/${GAME_NAME}.${EXT}
+          godot --headless --export-release "Android" build/${GAME_NAME}.${EXT}
           ls -lh build/
 
       - name: 7. Upload Release Artifact (${{ inputs.build_format }})
